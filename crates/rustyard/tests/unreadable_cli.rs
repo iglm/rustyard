@@ -9,6 +9,8 @@ const OFFLINE: &str = "registry_url = \"http://offline.invalid/index.json\"\n";
 const GARBAGE: &str = "id = [not toml";
 const NOTE: &str = "The old names could not be moved";
 const DEADLINE: Duration = Duration::from_secs(60);
+// EXTERNAL: on Linux, rustls refuses to start without a trusted root, and a build sandbox has none.
+const TEST_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/test-root.pem");
 
 // EXTERNAL: `cargo install --list` prints `eza v99.0.0:`, and `brew list --versions` prints `eza 99.0.0`.
 #[cfg(windows)]
@@ -137,6 +139,7 @@ impl Home {
             .env("RUSTYARD_HOME", &self.0)
             .env("PATH", self.stubs())
             .env("PATHEXT", ".EXE;.CMD")
+            .env("SSL_CERT_FILE", TEST_ROOT)
             .env("HTTPS_PROXY", "http://127.0.0.1:9")
             .env("https_proxy", "http://127.0.0.1:9")
             .env_remove("NO_PROXY")
@@ -650,6 +653,137 @@ fn an_app_the_user_had_stays_theirs_until_they_uninstall_it() {
             home.calls()
         );
     }
+}
+
+// EXTERNAL: names under `.invalid` never resolve (RFC 6761), so no download reaches a server.
+fn registry_with_a_download() -> String {
+    let assets: Vec<_> = [
+        "x86_64-pc-windows-msvc.zip",
+        "aarch64-pc-windows-msvc.zip",
+        "x86_64-unknown-linux-musl.tar.gz",
+        "aarch64-unknown-linux-musl.tar.gz",
+        "x86_64-apple-darwin.tar.gz",
+        "aarch64-apple-darwin.tar.gz",
+    ]
+    .iter()
+    .map(|t| json!({ "name": format!("eza-v99.0.0-{t}"), "url": format!("https://offline.invalid/eza-{t}"), "size": 1000 }))
+    .collect();
+    let mut index: Value = serde_json::from_str(&registry_with_a_cargo_package().replace("eza-crate", "eza")).unwrap();
+    index["apps"][0]["meta"]["assets"] = json!(assets);
+    index.to_string()
+}
+
+fn home_with_a_download(tag: &str, managers: bool) -> Home {
+    let home = Home::new(tag, "cargo");
+    home.write("config.toml", &format!("{OFFLINE}use_package_managers = {managers}\n"));
+    std::fs::create_dir_all(home.0.join("cache")).unwrap();
+    home.write("cache/index.json", &registry_with_a_download());
+    home.add_stub("ls");
+    home
+}
+
+#[test]
+fn with_package_managers_off_an_install_downloads_and_finds_no_copy() {
+    let home = home_with_a_download("managers-off", false);
+
+    let out = home.run(&["install", "eza", "--yes"]);
+
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        stdout(&out).starts_with("eza 99.0.0"),
+        "the test registry is used: {}",
+        said(&out)
+    );
+    assert!(stderr(&out).contains("(https://offline.invalid/eza-"), "{}", said(&out));
+    assert!(!said(&out).contains("--adopt"), "{}", said(&out));
+    assert!(home.calls().is_empty(), "{:?}", home.calls());
+
+    let out = home.run(&["install", "eza", "--yes", "--adopt"]);
+
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        stderr(&out).contains("\"Use package managers on this computer\" is off"),
+        "{}",
+        said(&out)
+    );
+    assert!(home.calls().is_empty(), "{:?}", home.calls());
+    assert!(!home.0.join("receipts/eza.toml").exists());
+
+    let out = home.run(&["oxidize"]);
+
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(!stdout(&out).contains("Installed without Rustyard"), "{}", said(&out));
+    assert!(home.calls().is_empty(), "{:?}", home.calls());
+}
+
+#[test]
+fn with_package_managers_on_an_install_says_what_it_asks() {
+    let home = home_with_a_download("managers-on", true);
+
+    let out = home.run(&["install", "eza", "--yes"]);
+
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        stdout(&out).contains("Asking Cargo whether eza is installed already"),
+        "{}",
+        said(&out)
+    );
+    assert!(stderr(&out).contains("--adopt"), "{}", said(&out));
+    assert_eq!(home.calls(), ["install --list"]);
+}
+
+#[test]
+fn with_package_managers_off_a_managed_copy_still_updates() {
+    let home = home_with_a_download("managers-off-update", false);
+    home.write(
+        "receipts/eza.toml",
+        &receipt("eza", "cargo").replace("installed_by = \"rustyard\"", "installed_by = \"user\""),
+    );
+
+    let out = home.run(&["update", "eza", "--yes"]);
+
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(home.calls(), ["install --locked eza", "install --list"]);
+    assert!(home.read("receipts/eza.toml").contains("installed_by = \"user\""));
+}
+
+#[test]
+fn uninstalling_a_copy_the_user_had_says_so_first() {
+    for args in [&["uninstall", "eza"][..], &["uninstall", "eza", "--yes"]] {
+        let home = home_with_a_download("uninstall-theirs", true);
+        home.write(
+            "receipts/eza.toml",
+            &receipt("eza", "cargo").replace("installed_by = \"rustyard\"", "installed_by = \"user\""),
+        );
+
+        let out = home.run(args);
+
+        let case = format!("{args:?}: {}", said(&out));
+        assert!(
+            stdout(&out).contains(
+                "eza was installed with Cargo before Rustyard managed it. To keep it, run `rustyard unmanage eza` instead."
+            ),
+            "{case}"
+        );
+        assert_eq!(home.0.join("receipts/eza.toml").exists(), args.len() == 2, "{case}");
+    }
+}
+
+#[test]
+fn replace_that_stops_for_a_copy_says_to_replace_again() {
+    let home = home_with_a_download("replace-copy", true);
+
+    let out = home.run(&["replace", "eza", "--yes"]);
+
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        stderr(&out).contains(
+            "`rustyard install eza --yes --adopt` lets Rustyard manage that copy. Then run `rustyard replace eza` again."
+        ),
+        "{}",
+        said(&out)
+    );
+    assert!(!home.script_file().exists());
 }
 
 #[test]
@@ -1545,4 +1679,82 @@ fn an_app_homebrew_removed_completely_is_reported_as_uninstalled() {
     assert!(out.status.success(), "{}", said(&out));
     let told = said(&out);
     assert!(told.contains("eza uninstalled") && !told.contains("--force"), "{told}");
+}
+
+#[test]
+fn a_package_install_says_what_it_asks_first() {
+    let home = Home::new("asks-before-package", "cargo");
+    home.write("config.toml", &format!("{OFFLINE}install_with = \"cargo\"\n"));
+    std::fs::create_dir_all(home.0.join("cache")).unwrap();
+    home.write("cache/index.json", &registry_with_a_cargo_package());
+    home.add_stub("ls");
+
+    let out = home.run(&["install", "eza", "--yes"]);
+
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(
+        stdout(&out).contains("Asking Cargo whether eza is installed already"),
+        "{}",
+        said(&out)
+    );
+    assert!(
+        home.calls().contains(&"install --locked eza-crate".to_string()),
+        "{:?}",
+        home.calls()
+    );
+}
+
+fn home_where_cargo_changes_its_answer(tag: &str, first: bool) -> Home {
+    let home = Home::new(tag, "cargo");
+    home.write("config.toml", &format!("{OFFLINE}install_with = \"cargo\"\n"));
+    std::fs::create_dir_all(home.0.join("cache")).unwrap();
+    home.write("cache/index.json", &registry_with_a_cargo_package());
+    home.add_stub("ls");
+    let (when, unix) = if first { ("not exist", "! -e") } else { ("exist", "-e") };
+    home.extend_stub(&if cfg!(windows) {
+        format!(
+            "if \"%~2\"==\"--list\" if {when} \"%~dp0asked\" echo eza-crate v1.0.0:\r\n\
+             if \"%~2\"==\"--list\" type nul > \"%~dp0asked\"\r\n"
+        )
+    } else {
+        format!(
+            "if [ \"$2\" = --list ]; then if [ {unix} \"${{0%/*}}/asked\" ]; then echo 'eza-crate v1.0.0:'; fi; : > \"${{0%/*}}/asked\"; fi\n"
+        )
+    });
+    home
+}
+
+#[test]
+fn an_install_asks_the_manager_again_right_before_it_runs() {
+    let home = home_where_cargo_changes_its_answer("asks-again-install", false);
+
+    let out = home.run(&["install", "eza", "--yes"]);
+
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        stderr(&out).contains("eza is already installed with Cargo, but not by Rustyard"),
+        "{}",
+        said(&out)
+    );
+    assert!(
+        !home.calls().iter().any(|c| c.starts_with("install --locked")),
+        "{:?}",
+        home.calls()
+    );
+    assert!(!home.0.join("receipts/eza.toml").exists());
+}
+
+#[test]
+fn managing_a_copy_asks_the_manager_again_right_before() {
+    let home = home_where_cargo_changes_its_answer("asks-again-adopt", true);
+
+    let out = home.run(&["install", "eza", "--yes", "--adopt"]);
+
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        stderr(&out).contains("eza is no longer installed with Cargo"),
+        "{}",
+        said(&out)
+    );
+    assert!(!home.0.join("receipts/eza.toml").exists());
 }

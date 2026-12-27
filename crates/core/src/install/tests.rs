@@ -201,6 +201,7 @@ fn plans_from_index_without_network() {
             url: None,
             asset_pattern: None,
             arches: Vec::new(),
+            emulation: true,
             sha256: None,
             package: None,
         },
@@ -329,6 +330,7 @@ fn updates_compare_versions() {
         schema: 1,
         generated_at: String::new(),
         apps: vec![a],
+        sections: Vec::new(),
         incumbents: vec![],
         rustyard: None,
         blocked: vec![],
@@ -400,6 +402,7 @@ fn package_installs_update_through_their_manager() {
         schema: 1,
         generated_at: String::new(),
         apps: vec![a.clone()],
+        sections: Vec::new(),
         incumbents: vec![],
         rustyard: None,
         blocked: vec![],
@@ -954,7 +957,7 @@ fn an_install_error_names_the_path() {
     let mut paths = Paths::under(dir.clone());
     paths.staging = dir.join("staging-is-a-file");
     fs::write(&paths.staging, "not a folder").unwrap();
-    let err = execute(&p, &a, &host, &paths, false, &mut |_| {}).unwrap_err();
+    let err = execute(&p, &a, &host, &paths, Console::Detached, &mut |_| {}).unwrap_err();
     assert!(
         err.0.contains(&paths.staging.display().to_string()),
         "the error does not name {}: {}",
@@ -991,4 +994,91 @@ fn a_failed_test_here_is_a_note_and_nothing_more() {
     assert_eq!(p.notes.len(), 1);
     assert!(p.notes[0].starts_with("Did not install or start in Rustyard's install check on Linux x86-64"));
     assert!(unattended(&p), "auto-update still applies");
+}
+
+#[test]
+fn a_package_install_or_adoption_stops_when_its_manager_gives_no_answer() {
+    let no_answer = || Err(crate::pkgmgr::TimedOut);
+    for job in [PackageJob::Install, PackageJob::Adopt] {
+        let e = check_copy(job, "Tool", Manager::Winget, no_answer)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("WinGet gave no answer"), "{job:?}: {e}");
+        assert!(e.contains("nothing was changed"), "{job:?}: {e}");
+        assert!(!e.contains("no longer installed"), "{job:?}: {e}");
+    }
+    let e = check_copy(PackageJob::Install, "Tool", Manager::Winget, || Ok(true))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("already installed with WinGet"), "{e}");
+    assert!(check_copy(PackageJob::Install, "Tool", Manager::Winget, || Ok(false)).is_ok());
+    let e = check_copy(PackageJob::Adopt, "Tool", Manager::Winget, || Ok(false))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("no longer installed"), "{e}");
+    assert!(check_copy(PackageJob::Adopt, "Tool", Manager::Winget, || Ok(true)).is_ok());
+    assert!(
+        check_copy(
+            PackageJob::Update,
+            "Tool",
+            Manager::Winget,
+            || -> std::result::Result<bool, _> { panic!("an update does not ask") }
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn a_plan_to_install_a_package_stops_when_its_manager_gives_no_answer() {
+    let h = host(Os::Linux, &[Manager::Apt]);
+    let planned = || plan_with(&packaged(&[]), &h, &with(Manager::Apt), ALL).unwrap();
+
+    let e = adopting(planned(), &|_, _| Err(crate::pkgmgr::TimedOut))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("APT gave no answer"), "{e}");
+    assert!(e.contains("nothing was changed"), "{e}");
+    assert_eq!(adopting(planned(), &|_, _| Ok(false)).unwrap(), planned());
+    assert!(adopting(planned(), &|_, _| Ok(true)).unwrap().adopts());
+}
+
+#[test]
+fn winget_and_scoop_can_be_answered_on_windows() {
+    let detached = |os| -> Vec<Manager> {
+        Manager::ALL
+            .into_iter()
+            .filter(|m| Console::Watched.fit_for(*m, os) == Console::Detached)
+            .collect()
+    };
+    assert_eq!(detached(Os::Windows), [Manager::Winget, Manager::Scoop]);
+    assert!(detached(Os::Macos).is_empty());
+    assert!(detached(Os::Linux).is_empty());
+    for manager in Manager::ALL {
+        assert_eq!(Console::Terminal.fit_for(manager, Os::Windows), Console::Terminal);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_watched_manager_is_heard_and_a_detached_one_is_not() {
+    let dir = crate::archive::tests::temp_dir("watched");
+    let paths = Paths::under(dir.clone());
+    let echo = CommandLine {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), "echo pouring".into()],
+        env: Vec::new(),
+    };
+    let heard = |console| {
+        let mut lines = Vec::new();
+        run_manager(&echo, console, &paths, &mut |p| {
+            if let Progress::Output(out) = p {
+                lines.extend(out.lines);
+            }
+        })
+        .unwrap();
+        lines
+    };
+    assert_eq!(heard(Console::Watched), ["pouring"]);
+    assert!(heard(Console::Detached).is_empty());
+    fs::remove_dir_all(dir).ok();
 }

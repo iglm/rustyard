@@ -397,8 +397,7 @@ fn resolve<'a>(index: &'a Index, name: &str, os: Os) -> Result<&'a registry::App
     }
     let norm = registry::normalize(name);
     if let Some(a) = index
-        .apps
-        .iter()
+        .every_app()
         .find(|a| registry::normalize(&a.manifest.name) == norm || a.manifest.binaries.iter().any(|b| b == name))
     {
         return Ok(a);
@@ -541,10 +540,18 @@ fn update_each(ctx: &Ctx, jobs: &[(Plan, &registry::App)], failed: &mut Failed) 
             if jobs.len() > 1 {
                 say!("{}", version::titled(&plan.name, &plan.version));
             }
-            install::complete(plan, app, &ctx.host, &ctx.paths, d, true, &mut |p| match p {
-                Progress::Verify => warn!("  verifying checksum"),
-                p => progress(p),
-            })
+            install::complete(
+                plan,
+                app,
+                &ctx.host,
+                &ctx.paths,
+                d,
+                install::Console::Terminal,
+                &mut |p| match p {
+                    Progress::Verify => warn!("  verifying checksum"),
+                    p => progress(p),
+                },
+            )
         });
         match done {
             Ok(done) => say_installed(ctx, plan, done, false, "Update"),
@@ -598,35 +605,91 @@ fn update_self(ctx: &Ctx, yes: bool, auto: bool) -> Result<()> {
     Ok(())
 }
 
-fn refuse_unasked_adoption(plan: &Plan) -> Result<()> {
+fn refuse_unasked_adoption(plan: &Plan, then: &str) -> Result<()> {
     if !plan.adopts() {
         return Ok(());
     }
     bail!(
-        "{} is already installed with {}, but not by Rustyard, so nothing was installed. `rustyard install {} --yes --adopt` lets Rustyard manage that copy.",
+        "{} is already installed with {}, but not by Rustyard, so nothing was installed. `rustyard install {} --yes --adopt` lets Rustyard manage that copy.{then}",
         plan.name,
         plan.method_label(),
         plan.id
     )
 }
 
-fn install_one(ctx: &Ctx, id: &str, yes: bool, adopt: bool, verb: &str) -> Result<bool> {
+fn present_here(ctx: &Ctx, app: &registry::App) -> Option<oxidize::Present> {
+    let asked = oxidize::asked(app, &ctx.host);
+    if asked.is_empty() {
+        return None;
+    }
+    let names: Vec<&str> = asked.iter().map(|m| m.label()).collect();
+    say!(
+        "Asking {} whether {} is installed already…",
+        names.join(" and "),
+        app.manifest.name
+    );
+    let found = oxidize::installed([app], &ctx.host);
+    for m in &found.unanswered {
+        say!(
+            "  {} gave no answer within {} seconds, so Rustyard did not check whether it has {}.",
+            m.label(),
+            rustyard_core::pkgmgr::QUESTION_LIMIT.as_secs(),
+            app.manifest.name
+        );
+    }
+    found.present.into_iter().next()
+}
+
+fn install_one(ctx: &Ctx, id: &str, yes: bool, adopt: bool, verb: &str, then: &str) -> Result<bool> {
     let app = ctx.app(id)?;
     let installed = receipts::load(&ctx.paths, app.id());
-    let mut plan = install::plan_for(app, &ctx.host, &ctx.config, installed.as_ref(), &ctx.index.blocked)?;
+    let ask = |m: Manager, pkg: &str| {
+        say!(
+            "Asking {} whether {} is installed already…",
+            m.label(),
+            app.manifest.name
+        );
+        m.has_installed(pkg)
+    };
+    let mut plan = install::plan_for_asking(
+        app,
+        &ctx.host,
+        &ctx.config,
+        installed.as_ref(),
+        &ctx.index.blocked,
+        &ask,
+    )?;
     if installed.is_none()
+        && ctx.config.use_package_managers
         && matches!(plan.action, Action::Download { .. })
-        && let [here] = oxidize::installed([app], &ctx.host).as_slice()
+        && let Some(here) = present_here(ctx, app)
     {
-        plan = install::adopt(app, here, &ctx.index.blocked)?;
+        plan = install::adopt(app, &here, &ctx.index.blocked)?;
+    }
+    if adopt && !ctx.config.use_package_managers && !plan.adopts() {
+        bail!(
+            "\"Use package managers on this computer\" is off, so Rustyard does not look for a copy of {} that one installed. Turn it on in the app's settings, or set `use_package_managers = true` in {}.",
+            app.manifest.name,
+            ctx.paths.config_file.display()
+        );
     }
     if yes && !adopt {
-        refuse_unasked_adoption(&plan)?;
+        refuse_unasked_adoption(&plan, then)?;
+    }
+    if let Some(n) = ctx.index.language_note(app) {
+        say!("{n}");
     }
     if !approve(app, &plan, yes, verb)? {
         return Ok(false);
     }
-    let done = install::execute(&plan, app, &ctx.host, &ctx.paths, true, &mut progress)?;
+    let done = install::execute(
+        &plan,
+        app,
+        &ctx.host,
+        &ctx.paths,
+        install::Console::Terminal,
+        &mut progress,
+    )?;
     say_installed(ctx, &plan, done, installed.is_none(), verb);
     Ok(true)
 }
@@ -794,6 +857,7 @@ pub fn run(cmd: Command) -> Result<()> {
                     .map(|h| api::found_result(index, h, &found, &query))
                     .collect();
                 let mut v = serde_json::json!(api::List::new(index, items));
+                v["also"] = serde_json::json!(api::also(index, &query, usize::MAX));
                 v["features"] = serde_json::json!(api::features_asked(index, &found, &query));
                 return print_json(&v);
             }
@@ -838,6 +902,27 @@ pub fn run(cmd: Command) -> Result<()> {
             }
             if let Some(line) = unknown_line(index, &found, &query) {
                 say!("{line}");
+            }
+            for also in search::also(index, &query) {
+                let experimental = if also.section.experimental() {
+                    " (experimental)"
+                } else {
+                    ""
+                };
+                say!("\nAlso in {}{experimental}:", also.section.language);
+                for a in also.apps {
+                    let tags = if a.supports(ctx.host.platform.os) {
+                        String::new()
+                    } else {
+                        format!("not available for {}", ctx.host.platform.os.label())
+                    };
+                    say!(
+                        "{:<14} {:<55} {:>7}★  {tags}",
+                        a.id(),
+                        truncate(a.description(), 55),
+                        a.meta.stars
+                    );
+                }
             }
         }
         Command::Resolve { words, json } => {
@@ -886,6 +971,9 @@ pub fn run(cmd: Command) -> Result<()> {
             if let Some(n) = a.unofficial_note() {
                 say!("  {n}");
             }
+            if let Some(n) = ctx.index.language_note(a) {
+                say!("  {n}");
+            }
             if let Some(n) = a.partial_rust_note() {
                 say!("  {n}");
             }
@@ -908,14 +996,22 @@ pub fn run(cmd: Command) -> Result<()> {
                 say!("  License:    {l}");
             }
             say!(
-                "  Stars:      {}   Rust: {}% of code",
+                "  Stars:      {}   {}: {}% of code",
                 a.meta.stars,
+                a.language(),
                 a.meta.rust_percent
             );
             let p: Vec<_> = a.meta.platforms.iter().map(|o| o.label()).collect();
             say!("  Platforms:  {}", if p.is_empty() { "–".into() } else { p.join(", ") });
             if let Some(tested) = a.tested_summary() {
                 say!("  Checked:    {tested}");
+            }
+            if let Some(g) = a.good_to_know() {
+                say!("  Good to know:");
+                for p in &g.points {
+                    say!("              {}", p.sentence());
+                }
+                say!("              {}", g.from());
             }
             for alt in &a.manifest.alternatives_to {
                 say!(
@@ -962,7 +1058,7 @@ pub fn run(cmd: Command) -> Result<()> {
                 );
                 return Ok(());
             }
-            install_one(&ctx, &id, yes, adopt, "Install")?;
+            install_one(&ctx, &id, yes, adopt, "Install", "")?;
         }
         Command::Replace { app, retire, yes } => {
             ctx.sync();
@@ -989,7 +1085,14 @@ pub fn run(cmd: Command) -> Result<()> {
                 if receipts::unreadable(&ctx.paths).iter().any(|f| *f != own) {
                     replace::refuse_while_unreadable(&ctx.paths)?;
                 }
-                if !install_one(&ctx, app.id(), yes, false, "Install")? {
+                if !install_one(
+                    &ctx,
+                    app.id(),
+                    yes,
+                    false,
+                    "Install",
+                    &format!(" Then run `rustyard replace {}` again.", app.id()),
+                )? {
                     return Ok(());
                 }
             }
@@ -1018,7 +1121,7 @@ pub fn run(cmd: Command) -> Result<()> {
                 app.id()
             );
             if confirm(&question, yes)? {
-                say!("{}", replace::apply(&ctx.paths, app, &names, mode)?);
+                say!("{}", replace::apply(&ctx.paths, app, &names, mode)?.said);
             }
         }
         Command::Restore { app } => {
@@ -1117,8 +1220,17 @@ pub fn run(cmd: Command) -> Result<()> {
                 |_| |_| {},
                 |i, download| {
                     let (plan, app) = &ready[i];
-                    let done = download
-                        .and_then(|d| install::complete(plan, app, &ctx.host, &ctx.paths, d, false, &mut |_| {}));
+                    let done = download.and_then(|d| {
+                        install::complete(
+                            plan,
+                            app,
+                            &ctx.host,
+                            &ctx.paths,
+                            d,
+                            install::Console::Detached,
+                            &mut |_| {},
+                        )
+                    });
                     match done {
                         Ok(Installed { receipt: r, note }) => {
                             say!("{} updated to {}.", r.name, version::display(&r.version));
@@ -1146,7 +1258,7 @@ pub fn run(cmd: Command) -> Result<()> {
                     let id = ctx.app(a)?.id().to_string();
                     let receipt = installed.iter().find(|r| r.id == id);
                     if receipt.is_some_and(|r| matches!(r.method, Method::Package { .. })) {
-                        return install_one(&ctx, &id, yes, false, "Update").map(|_| ());
+                        return install_one(&ctx, &id, yes, false, "Update", "").map(|_| ());
                     }
                     updates.into_iter().filter(|u| u.id == id).collect()
                 }
@@ -1199,6 +1311,9 @@ pub fn run(cmd: Command) -> Result<()> {
             };
             if let Method::Package { manager, package, .. } = &r.method {
                 say!("  Command: {}", manager.command(Task::Remove, package)?.display());
+            }
+            if let Some(why) = r.may_be_the_users() {
+                say!("  {why}. To keep it, run `rustyard unmanage {}` instead.", r.id);
             }
             if !confirm(&format!("Uninstall {}?", version::titled(&r.name, &r.version)), yes)? {
                 return Ok(());
@@ -1269,7 +1384,12 @@ pub fn run(cmd: Command) -> Result<()> {
                     say!("  Also partly written in Rust: {}", ids.join(", "));
                 }
             }
-            let unmanaged: Vec<_> = oxidize::installed(&ctx.index.apps, &ctx.host)
+            let found = if ctx.config.use_package_managers {
+                oxidize::installed(&ctx.index.apps, &ctx.host).present
+            } else {
+                Vec::new()
+            };
+            let unmanaged: Vec<_> = found
                 .into_iter()
                 .filter(|p| !installed.iter().any(|r| r.id == p.id))
                 .collect();

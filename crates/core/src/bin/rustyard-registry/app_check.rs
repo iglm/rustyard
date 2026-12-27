@@ -1,5 +1,6 @@
 use super::json::{read_json, write_json};
-use super::{audit, flagged, review};
+use super::validate::read_languages;
+use super::{audit, flagged, package_names, review};
 use rustyard_core::policy::{Policy, now_secs};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -16,26 +17,30 @@ pub(super) fn review_files(dir: &Path, out: &Path, files: &[&str]) -> Result<(),
         Err(_) => Policy::default(),
     };
     let flagged = flagged::read(dir).map_err(|e| vec![format!("{}: {e}", flagged::FILE)])?;
-    let lists = review::Lists {
-        policy: &policy,
-        flagged: &flagged,
-    };
-    let mut vt = review::VirusTotal::from_env();
+    let languages = read_languages(dir)?;
+    let mut gh = review::GitHub::default();
     let now = now_secs();
-    let apps: Vec<audit::AppReview> = files
+    let prepared: Vec<review::Prepared> = files
         .iter()
         .filter_map(|f| {
-            review::review_one(
+            review::prepare(
                 dir,
                 Path::new(f),
-                lists,
-                vt.as_mut().map(|v| v as &mut dyn review::Scanner),
-                &mut review::GitHub,
+                &languages,
+                &policy,
+                review::Services {
+                    gh: &mut gh,
+                    packages: &mut package_names::Online,
+                },
                 now,
                 pr,
             )
         })
         .collect();
+    let mut vt = review::VirusTotal::for_a_review();
+    let vt = vt.as_mut().map(|v| v as &mut dyn review::Scanner);
+    let mut apps = review::scan_all(prepared, vt, &flagged, now, pr);
+    review::ask_to_split(&mut apps);
     for a in &apps {
         for c in &a.checks {
             println!("{}: {}: {:?}: {}", a.id, c.name, c.outcome, c.detail);
@@ -130,11 +135,27 @@ pub(super) fn before_source(review: &Path, parts: &Path, out: &Path) -> Result<(
     write_json(out, &audit::before_source(read_json(review)?, &job_parts(parts)?))
 }
 
-pub(super) fn verdict(review: &Path, parts: &Path, others: &Path, out: &Path, auto: bool) -> Result<(), Vec<String>> {
+pub(super) fn verdict(
+    review: &Path,
+    parts: &Path,
+    others: &Path,
+    out: &Path,
+    submitted: &str,
+    flags: &[&str],
+) -> Result<(), Vec<String>> {
+    let submitted = submitted
+        .parse()
+        .map_err(|e| vec![format!("{submitted:?} is not a number of apps: {e}")])?;
     let apps: Vec<audit::AppReview> = read_json(review)?;
     let others = std::fs::read_to_string(others).map_err(|e| vec![format!("{}: {e}", others.display())])?;
     let others: Vec<String> = others.lines().map(str::to_string).collect();
-    let Some(v) = audit::verdict(apps, job_parts(parts)?, auto, &others) else {
+    let pr = audit::PullRequest {
+        apps: submitted,
+        others: &others,
+        merge_label: flags.contains(&"--auto"),
+        merges_clean_apps: flags.contains(&"--merge-clean"),
+    };
+    let Some(v) = audit::verdict(apps, job_parts(parts)?, &pr) else {
         println!("outcome=none");
         return Ok(());
     };
@@ -147,6 +168,9 @@ pub(super) fn verdict(review: &Path, parts: &Path, others: &Path, out: &Path, au
     };
     println!("outcome={outcome}");
     println!("until={}", v.until.unwrap_or_default());
+    println!("cleared={}", v.cleared);
+    println!("scanned={}", v.scanned);
+    println!("clean={}", v.clean);
     Ok(())
 }
 

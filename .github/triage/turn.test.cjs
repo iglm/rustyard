@@ -2,6 +2,9 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { turn, latestChecks } = require("./turn.cjs");
 
+// workflows.yml runs only this file, so it brings the others along.
+for (const name of ["workflows", "checks", "summary", "ops", "dependabot"]) require(`./${name}.test.cjs`);
+
 const PUSHED = "2026-01-02T00:00:00Z";
 const BEFORE = "2026-01-01T00:00:00Z";
 const AFTER = "2026-01-03T00:00:00Z";
@@ -29,6 +32,15 @@ test("what nobody can move yet is blocked", () => {
   assert.equal(label({ stacked: true }), "blocked");
   assert.equal(label({ labels: ["hold"] }), "blocked");
   assert.equal(label({ comments: [review("⏳ Waiting for VirusTotal.")] }), "blocked");
+});
+
+test("the New app check says whose turn it is", () => {
+  const says = (whose, ...rows) => label({ comments: [review(`<!-- rustyard-review-turn: ${whose} -->`, ...rows)] });
+  assert.equal(says("author", "✏️ **Your turn.**"), "waiting on author");
+  assert.equal(says("maintainer", "⏳ **Checking.** A maintainer finishes this part:"), "waiting on maintainer");
+  assert.equal(says("nobody", "⏳ **Checking.**"), "blocked");
+  const answer = { author: "ann", at: "2026-01-04T00:00:00Z", body: "Done" };
+  assert.equal(label({ comments: [review("<!-- rustyard-review-turn: author -->"), answer] }), "waiting on maintainer");
 });
 
 test("running checks leave the labels alone", () => {
@@ -76,4 +88,10 @@ test("a label the workflow set does not stick", () => {
 test("only the newest run of a check counts", () => {
   const run = (conclusion, startedAt) => ({ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion, startedAt });
   assert.deepEqual(latestChecks([run("SUCCESS", AFTER), run("FAILURE", BEFORE)]).map((c) => c.failed), [false]);
+});
+
+test("the two statuses that repeat other checks do not decide the turn", () => {
+  const status = (context) => ({ __typename: "StatusContext", context, createdAt: AFTER, state: "PENDING" });
+  assert.deepEqual(latestChecks([status("Malware check"), status("Checks passed")]), []);
+  assert.equal(latestChecks([status("other")]).length, 1);
 });

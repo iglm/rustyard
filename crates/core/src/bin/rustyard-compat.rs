@@ -89,8 +89,7 @@ fn testable_plan(index: &Index, app: &App, platform: Platform) -> Option<Plan> {
 
 fn due_on<'a>(index: &'a Index, results: &Results, platform: Platform) -> Vec<&'a App> {
     let mut apps: Vec<&App> = index
-        .apps
-        .iter()
+        .every_app()
         .filter(|a| results.due(a, platform, now_secs()) && testable_plan(index, a, platform).is_some())
         .collect();
     apps.sort_by_key(|a| std::cmp::Reverse(a.meta.stars));
@@ -207,7 +206,7 @@ fn test_one(app: &App, plan: &Plan, platform: Platform, root: &Path) -> Report {
         tested_at: rfc3339(now_secs()),
         detail: detail.map(|d| compat::detail(&d)),
     };
-    let receipt = match install::execute(plan, app, &host, &paths, false, &mut |_| {}) {
+    let receipt = match install::execute(plan, app, &host, &paths, install::Console::Detached, &mut |_| {}) {
         Ok(installed) => installed.receipt,
         Err(e) => return report(Outcome::Fails, None, Some(format!("installing failed: {e}"))),
     };
@@ -400,7 +399,7 @@ fn merge(index: &Path, results_path: &Path, out: &Path, files: &[&str]) -> Resul
 
 fn failures(index: &Index, results: &Results) -> String {
     let mut lines = Vec::new();
-    for app in &index.apps {
+    for app in index.every_app() {
         for r in results.current(app) {
             if r.outcome == Outcome::Fails {
                 lines.push(format!(

@@ -50,7 +50,6 @@ impl Rustyard {
             let step = |i: usize, s: Step| drop(tx.unbounded_send(Message::Step(run, i, s)));
             let mut results = Vec::new();
             let mut notes: Vec<String> = Vec::new();
-            let blocked = jobs.iter().any(|(.., t)| t.is_some()).then(replace::blocked).flatten();
             let report = |i: usize| {
                 let mut last = None;
                 let mut card = throttled(&jobs[i].0.id, |m| drop(tx.unbounded_send(m)));
@@ -64,7 +63,9 @@ impl Rustyard {
             let plans: Vec<&Plan> = jobs.iter().map(|(p, ..)| p).collect();
             install::fetch_ahead(&plans, &paths, report, |i, download| {
                 let (plan, app, takeover) = &jobs[i];
-                let r = download.and_then(|d| install::complete(plan, app, &host, &paths, d, false, &mut report(i)));
+                let r = download.and_then(|d| {
+                    install::complete(plan, app, &host, &paths, d, install::Console::Watched, &mut report(i))
+                });
                 let (mut r, note) = match r {
                     Ok(done) => (Ok(done.receipt), done.note),
                     Err(e) => (Err(e), None),
@@ -72,7 +73,12 @@ impl Rustyard {
                 let mut said = vec![note];
                 if let (Ok(receipt), Some((names, mode))) = (&mut r, takeover) {
                     step(i, Step::Rename);
-                    said.push(take_over(&paths, app, names, *mode, blocked.as_deref(), receipt));
+                    said.push(take_over(
+                        &paths,
+                        app.id(),
+                        replace::apply(&paths, app, names, *mode),
+                        receipt,
+                    ));
                 }
                 for n in said.into_iter().flatten() {
                     if !notes.iter().any(|said| said.ends_with(n.as_str())) {
@@ -158,6 +164,10 @@ impl Rustyard {
             },
             move |plans| Message::AutoPlans(ids.clone(), plans),
         )
+    }
+
+    fn leave(&self, how: Leaving) -> Task<Message> {
+        place::current(self.place).map(move |place| Message::Leave(how, place))
     }
 
     pub(super) fn update_self(&mut self) -> Task<Message> {
@@ -312,14 +322,47 @@ impl Rustyard {
         let (pulled, present) = (self.index.blocked.clone(), self.present.clone());
         move |app| {
             let receipt = installed.iter().find(|r| r.id == app.id());
-            if receipt.is_none()
-                && let Some(here) = present.iter().find(|p| p.id == app.id())
-                && here.manager.has_installed(&here.package)
+            if let Some(here) = Self::copy_to_manage(&config, receipt, &present, app)
+                && let Some(managed) =
+                    Self::manage_or_stop(app, here, here.manager.has_installed(&here.package), &pulled)
             {
-                return install::adopt(app, here, &pulled).map_err(|e| dates::in_text(&e.to_string()));
+                return managed;
             }
             install::plan_for(app, &host, &config, receipt, &pulled).map_err(|e| dates::in_text(&e.to_string()))
         }
+    }
+
+    pub(super) fn manage_or_stop(
+        app: &App,
+        here: &oxidize::Present,
+        has: Result<bool, rustyard_core::pkgmgr::TimedOut>,
+        pulled: &[rustyard_core::policy::Block],
+    ) -> Option<Result<Plan, String>> {
+        match has {
+            Ok(true) => Some(install::adopt(app, here, pulled).map_err(|e| dates::in_text(&e.to_string()))),
+            Ok(false) => None,
+            Err(rustyard_core::pkgmgr::TimedOut) => Some(Err(install::no_answer(here.manager, &app.manifest.name))),
+        }
+    }
+
+    pub(super) fn copy_to_manage<'a>(
+        config: &Config,
+        receipt: Option<&Receipt>,
+        present: &'a [oxidize::Present],
+        app: &App,
+    ) -> Option<&'a oxidize::Present> {
+        if receipt.is_some() || !config.use_package_managers {
+            return None;
+        }
+        present.iter().find(|p| p.id == app.id())
+    }
+
+    fn ask_package_managers(&self) -> Task<Message> {
+        if !self.config.use_package_managers {
+            return Task::none();
+        }
+        let (index, host) = (self.index.clone(), self.host.clone());
+        work(move || oxidize::installed(&index.apps, &host).present, Message::Present)
     }
 
     fn sync(&mut self) -> Task<Message> {
@@ -469,6 +512,15 @@ impl Rustyard {
                 self.query.clear();
                 return to_top();
             }
+            Message::Language(id) => {
+                self.section = id;
+                self.shown = PAGE;
+                self.page = Page::Language;
+                self.detail = None;
+                self.query.clear();
+                self.clear_needs();
+                return to_top();
+            }
             Message::Need(id) => self.toggle_need(id),
             Message::ClearNeeds => {
                 self.clear_needs();
@@ -545,10 +597,8 @@ impl Rustyard {
                 _ => {}
             },
             Message::Step(run, i, step) => {
-                if let Some(r) = self.run.as_mut().filter(|r| r.id == run)
-                    && let Some(row) = r.rows.get_mut(i)
-                {
-                    row.step = step;
+                if let Some(r) = self.run.as_mut().filter(|r| r.id == run) {
+                    r.advance(i, step);
                 }
             }
             Message::Tick(at) => {
@@ -665,7 +715,11 @@ impl Rustyard {
                     }
                     let paths = self.paths.clone();
                     return work(
-                        move || replace::apply(&paths, &app, &names, mode).map_err(|e| e.to_string()),
+                        move || {
+                            replace::apply(&paths, &app, &names, mode)
+                                .map(|done| done.said)
+                                .map_err(|e| e.to_string())
+                        },
                         move |r| Message::Renamed(id.clone(), r),
                     );
                 }
@@ -859,8 +913,6 @@ impl Rustyard {
                 }
             }
             Message::Scan => {
-                let (index, host) = (self.index.clone(), self.host.clone());
-                let present = work(move || oxidize::installed(&index.apps, &host), Message::Present);
                 let index = self.index.clone();
                 let programs = work(
                     move || {
@@ -881,7 +933,7 @@ impl Rustyard {
                     },
                     Message::Scanned,
                 );
-                return Task::batch([programs, present]);
+                return Task::batch([programs, self.ask_package_managers()]);
             }
             Message::Present(present) => {
                 self.present = present;
@@ -908,6 +960,7 @@ impl Rustyard {
                 self.config.use_package_managers = on;
                 self.plans.clear();
                 self.save_config();
+                return self.ask_package_managers();
             }
             Message::InstallWith(choice) => {
                 self.config.install_with = choice;
@@ -984,7 +1037,13 @@ impl Rustyard {
                     }
                 }
             }
-            Message::Restart => {
+            Message::Restart => return self.leave(Leaving::Restart),
+            Message::Leave(Leaving::Close, place) => {
+                place.save(&self.paths);
+                return chrome::apply(chrome::Op::Close);
+            }
+            Message::Leave(Leaving::Restart, place) => {
+                place.save(&self.paths);
                 let started = self.exe.as_ref().map(|exe| std::process::Command::new(exe).spawn());
                 match started {
                     Some(Ok(_)) => return iced::exit(),
@@ -1016,10 +1075,12 @@ impl Rustyard {
                 })
             }
             Message::SystemTheme(mode) => self.system_dark = Some(mode == Mode::Dark),
+            Message::Nothing => {}
             Message::Dismiss => self.notice = None,
             Message::Progress(id, p) => {
                 self.progress.insert(id, p);
             }
+            Message::Window(chrome::Op::Close) => return self.leave(Leaving::Close),
             Message::Window(op) => return chrome::apply(op),
             Message::Icons(list) => self.icons.extend(list.into_iter().map(|(url, h)| (url, Some(h)))),
             Message::IconsLoaded => self.icon_loads = self.icon_loads.saturating_sub(1),
@@ -1114,25 +1175,22 @@ fn already_newest(r: &Receipt) -> String {
     }
 }
 
-fn rename_note(paths: &Paths, app: &App, names: &[String], mode: NameMode, blocked: Option<&str>) -> Option<String> {
-    match replace::apply(paths, app, names, mode) {
+fn rename_note(applied: rustyard_core::Result<replace::Applied>) -> Option<String> {
+    match applied {
         Err(e) => Some(e.to_string()),
-        Ok(m) if blocked == Some(m.as_str()) => Some(short_blocked()),
-        Ok(_) => None,
+        Ok(done) => done.blocked.then(short_blocked),
     }
 }
 
 fn take_over(
     paths: &Paths,
-    app: &App,
-    names: &[String],
-    mode: NameMode,
-    blocked: Option<&str>,
+    id: &str,
+    applied: rustyard_core::Result<replace::Applied>,
     receipt: &mut Receipt,
 ) -> Option<String> {
-    let note = rename_note(paths, app, names, mode, blocked);
+    let note = rename_note(applied);
     if note.is_none()
-        && let Some(saved) = receipts::load(paths, app.id())
+        && let Some(saved) = receipts::load(paths, id)
     {
         *receipt = saved;
     }

@@ -277,6 +277,21 @@ commands = ["zip", "unzip"]
 os = ["linux", "macos"]
 
 [[incumbent]]
+id = "7zip"
+name = "7-Zip"
+maker = "Igor Pavlov"
+aliases = ["7z"]
+commands = ["7z", "7zFM"]
+apps = ["7-Zip File Manager"]
+
+[[incumbent]]
+id = "winrar"
+name = "WinRAR"
+commands = ["winrar"]
+apps = ["WinRAR"]
+os = ["windows"]
+
+[[incumbent]]
 id = "entr"
 name = "entr"
 commands = ["entr"]
@@ -495,10 +510,24 @@ commands = ["obs"]
 apps = ["OBS Studio", "OBS"]
 
 [[incumbent]]
+id = "screentogif"
+name = "ScreenToGif"
+aliases = ["screen to gif"]
+commands = ["ScreenToGif"]
+apps = ["ScreenToGif"]
+os = ["windows"]
+
+[[incumbent]]
 id = "nvidia-app"
 name = "NVIDIA App"
 aliases = ["GeForce Experience", "ShadowPlay", "NVIDIA Instant Replay"]
 apps = ["NVIDIA App", "GeForce Experience"]
+
+[[incumbent]]
+id = "medal"
+name = "Medal"
+aliases = ["Medal.tv", "MedalTV"]
+apps = ["Medal"]
 
 [[incumbent]]
 id = "obsidian"
@@ -726,6 +755,12 @@ name = "Dovecot"
 commands = ["dovecot"]
 
 [[incumbent]]
+id = "mailstore"
+name = "MailStore"
+aliases = ["MailStore Home", "MailStore Server"]
+apps = ["MailStore Home"]
+
+[[incumbent]]
 id = "zerotier"
 name = "ZeroTier"
 commands = ["zerotier-cli"]
@@ -927,6 +962,12 @@ apps = ["Ableton Live 12 Suite", "Ableton Live 12 Standard", "Logic Pro", "Pro T
 id = "ccache"
 name = "ccache"
 commands = ["ccache"]
+
+[[incumbent]]
+id = "sccache"
+name = "sccache"
+maker = "Mozilla"
+commands = ["sccache"]
 
 [[incumbent]]
 id = "tig"
@@ -1180,6 +1221,22 @@ name = "Rhythmbox"
 commands = ["rhythmbox"]
 apps = ["Rhythmbox"]
 os = ["linux"]
+
+[[incumbent]]
+id = "mediamonkey"
+name = "MediaMonkey"
+maker = "Ventis Media"
+aliases = ["Media Monkey"]
+apps = ["MediaMonkey"]
+os = ["windows"]
+
+[[incumbent]]
+id = "windows-media-player"
+name = "Windows Media Player"
+maker = "Microsoft"
+aliases = ["WMP", "Windows Media Player Legacy"]
+apps = ["Windows Media Player", "Windows Media Player Legacy"]
+os = ["windows"]
 
 [[incumbent]]
 id = "mcp-server-memory"
@@ -2157,6 +2214,13 @@ commands = ["prismlauncher"]
 apps = ["Prism Launcher", "PrismLauncher"]
 
 [[incumbent]]
+id = "rainmeter"
+name = "Rainmeter"
+commands = ["Rainmeter"]
+apps = ["Rainmeter"]
+os = ["windows"]
+
+[[incumbent]]
 id = "wallpaper-engine"
 name = "Wallpaper Engine"
 maker = "Kristjan Skutta"
@@ -2282,3 +2346,105 @@ apps = ["Komga"]
 [[incumbent]]
 id = "kavita"
 name = "Kavita"
+
+[[incumbent]]
+id = "bulk-crap-uninstaller"
+name = "Bulk Crap Uninstaller"
+aliases = ["BCUninstaller", "BCU"]
+apps = ["Bulk Crap Uninstaller", "BCUninstaller"]
+os = ["windows"]
+
+[[incumbent]]
+id = "revo-uninstaller"
+name = "Revo Uninstaller"
+maker = "VS Revo Group"
+aliases = ["Revo Uninstaller Free", "Revo Uninstaller Pro", "Revo"]
+apps = ["Revo Uninstaller", "Revo Uninstaller Pro"]
+os = ["windows"]
+
+[[incumbent]]
+id = "geek-uninstaller"
+name = "Geek Uninstaller"
+aliases = ["GeekUninstaller"]
+apps = ["Geek Uninstaller"]
+os = ["windows"]
+
+[[incumbent]]
+id = "popclip"
+name = "PopClip"
+maker = "Pilotmoon Software"
+apps = ["PopClip"]
+os = ["macos"]
+
+[[incumbent]]
+id = "nm-applet"
+name = "NetworkManager applet"
+aliases = ["network-manager-applet", "nm-connection-editor", "network-manager-gnome"]
+commands = ["nm-applet", "nm-connection-editor"]
+apps = ["Advanced Network Configuration"]
+os = ["linux"]
+
+[[incumbent]]
+id = "terraria"
+name = "Terraria"
+maker = "Re-Logic"
+apps = ["Terraria"]
+
+[[incumbent]]
+id = "craft-the-world"
+name = "Craft The World"
+maker = "Dekovir"
+apps = ["Craft The World"]
+os = ["windows", "macos"]
+
+[[incumbent]]
+id = "grok-bot"
+name = "Grok Bot"
+maker = "xAI"
+
+[[incumbent]]
+id = "claude-duet"
+name = "Claude Duet"
+maker = "Anthropic"
+
+[[incumbent]]
+id = "openai-dots"
+name = "OpenAI Dots"
+maker = "OpenAI"
+
+[[incumbent]]
+id = "trafficmonitor"
+name = "TrafficMonitor"
+maker = "zhongyang219"
+aliases = ["traffic monitor"]
+apps = ["TrafficMonitor"]
+os = ["windows"]
+
+[[incumbent]]
+id = "signalrgb"
+name = "SignalRGB"
+maker = "WhirlwindFX"
+aliases = ["Signal RGB"]
+apps = ["SignalRGB"]
+os = ["windows"]
+
+[[incumbent]]
+id = "snipping-tool"
+name = "Snipping Tool"
+maker = "Microsoft"
+aliases = ["Snip & Sketch", "Windows Snipping Tool"]
+apps = ["Snipping Tool"]
+os = ["windows"]
+
+[[incumbent]]
+id = "glasswire"
+name = "GlassWire"
+apps = ["GlassWire"]
+os = ["windows"]
+
+[[incumbent]]
+id = "netlimiter"
+name = "NetLimiter"
+maker = "Locktime Software"
+apps = ["NetLimiter"]
+os = ["windows"]

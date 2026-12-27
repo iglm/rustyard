@@ -243,6 +243,37 @@ fn an_app_found_here_can_be_managed_until_it_has_a_receipt() {
 }
 
 #[test]
+fn with_package_managers_off_a_copy_found_here_is_not_offered() {
+    let (_home, mut app) = opened("present-off");
+    let id = ids(&app, 1).remove(0);
+    let here = rustyard_core::oxidize::Present {
+        id: id.clone(),
+        manager: Manager::Cargo,
+        package: id.clone(),
+    };
+    let _ = app.update(Message::Present(vec![here]));
+    assert!(app.unmanaged(&id).is_some());
+    let app_entry = app.index.app(&id).unwrap().clone();
+    assert!(Rustyard::copy_to_manage(&app.config, None, &app.present, &app_entry).is_some());
+
+    let _ = app.update(Message::UsePackageManagers(false));
+
+    assert!(app.unmanaged(&id).is_none(), "Manage is still offered");
+    let plan = app.planner()(&app_entry);
+    assert!(!plan.is_ok_and(|p| p.adopts()), "it would manage the copy");
+    assert!(
+        Rustyard::copy_to_manage(&app.config, None, &app.present, &app_entry).is_none(),
+        "the planner would ask the package manager about the copy"
+    );
+    assert_eq!(app.update(Message::Scan).units(), 1, "only the programs are looked for");
+    assert_eq!(
+        app.update(Message::UsePackageManagers(true)).units(),
+        1,
+        "turned on again, it asks the package managers"
+    );
+}
+
+#[test]
 fn starting_the_walkthrough_scans_again() {
     let (_home, mut app) = opened("walk-scan");
     app.found = Some(Vec::new());
@@ -411,4 +442,28 @@ fn a_question_waits_until_the_progress_window_is_closed() {
     assert!(app.dialog.is_none(), "no question lands under the mouse");
     let _ = app.update(Message::HideRun);
     assert_eq!(asked(&app), Some(two[1].as_str()));
+}
+
+#[test]
+fn managing_a_copy_stops_when_its_manager_gives_no_answer() {
+    let (_home, app) = opened("present-no-answer");
+    let id = ids(&app, 1).remove(0);
+    let entry = app.index.app(&id).unwrap().clone();
+    let here = rustyard_core::oxidize::Present {
+        id: id.clone(),
+        manager: Manager::Cargo,
+        package: id.clone(),
+    };
+
+    let stopped = Rustyard::manage_or_stop(&entry, &here, Err(rustyard_core::pkgmgr::TimedOut), &[]);
+    let e = stopped.expect("it stops").unwrap_err();
+    assert!(e.contains("Cargo gave no answer"), "{e}");
+    assert!(!e.contains("no longer installed"), "{e}");
+    assert!(Rustyard::manage_or_stop(&entry, &here, Ok(false), &[]).is_none());
+    assert!(
+        Rustyard::manage_or_stop(&entry, &here, Ok(true), &[])
+            .expect("it manages")
+            .unwrap()
+            .adopts()
+    );
 }

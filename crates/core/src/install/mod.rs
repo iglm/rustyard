@@ -18,20 +18,23 @@ mod unattended_tests;
 pub use ahead::fetch_ahead;
 pub use launch::launch;
 use launch::open_installer;
-pub(crate) use place::make_executable;
 use place::*;
+pub(crate) use place::{make_executable, rename_patiently};
 pub(crate) use plan::download_action;
-pub use plan::{Action, Check, Host, PackageJob, Plan, adopt, plan, plan_for};
+pub use plan::{
+    Action, Asks, Check, Host, PackageJob, Plan, adopt, no_answer, plan, plan_asking, plan_for, plan_for_asking,
+};
 #[cfg(test)]
-use plan::{adopt_if_present, plan_with};
+use plan::{adopt_if_present, adopting, plan_with};
 
 use crate::archive::{self, Extracted};
 use crate::assets::{self, Asset, Filter, Format, Resolution};
 use crate::config::Config;
+use crate::console;
 use crate::manifest::{Kind, Source, url_file_name};
 use crate::oxidize::Present;
 use crate::paths::Paths;
-use crate::pkgmgr::{Manager, Task, which};
+use crate::pkgmgr::{CommandLine, Manager, Task, TimedOut, which};
 use crate::platform::{Os, Platform};
 use crate::policy::Block;
 use crate::receipts::{self, InstalledBy, Method, Receipt, Verification};
@@ -57,6 +60,39 @@ pub enum Progress {
     Output(crate::console::Output),
     /// The download of [`fetch_ahead`] failed, before its turn to be placed.
     Failed(String),
+}
+
+/// Where a package manager's output goes while [`complete`] waits for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Console {
+    /// The user's terminal, where they can also answer it.
+    Terminal,
+    /// Apart from this program, which hears nothing of it.
+    Detached,
+    /// [`Progress::Output`], or `Detached` for a manager whose questions the user must be able to answer.
+    Watched,
+}
+
+impl Console {
+    // EXTERNAL: WinGet and Scoop can ask a question, like whether the user accepts an agreement, and a watched
+    // command has no input to answer it with.
+    fn fit_for(self, manager: Manager, os: Os) -> Console {
+        match (self, manager, os) {
+            (Console::Watched, Manager::Winget | Manager::Scoop, Os::Windows) => Console::Detached,
+            _ => self,
+        }
+    }
+}
+
+fn run_manager(cmd: &CommandLine, console: Console, paths: &Paths, progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    match console {
+        Console::Terminal => cmd.run(true),
+        Console::Detached => cmd.run(false),
+        Console::Watched => {
+            let askpass = console::askpass(&paths.cache)?;
+            cmd.run_watched(askpass.as_deref(), &mut |out| progress(Progress::Output(out)))
+        }
+    }
 }
 
 pub(crate) struct Cleanup(pub(crate) PathBuf);
@@ -244,18 +280,17 @@ fn fetch_with(
     }))
 }
 
-/// `interactive` is true when a terminal is attached (CLI).
 pub fn execute(
     plan: &Plan,
     app: &App,
     host: &Host,
     paths: &Paths,
-    interactive: bool,
+    console: Console,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Installed> {
     tidy(paths);
     let download = fetch(plan, paths, progress)?;
-    complete(plan, app, host, paths, download, interactive, progress)
+    complete(plan, app, host, paths, download, console, progress)
 }
 
 /// Verify what [`fetch`] downloaded for `plan` and put it in place, or let the
@@ -266,7 +301,7 @@ pub fn complete(
     host: &Host,
     paths: &Paths,
     download: Option<Download>,
-    interactive: bool,
+    console: Console,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Installed> {
     let before = receipts::load(paths, &plan.id);
@@ -294,21 +329,12 @@ pub fn complete(
         Action::Package { manager, package, job } => {
             if let Some(task) = job.task() {
                 let cmd = manager.command(task, package)?;
-                if *job == PackageJob::Install && manager.has_installed(package) {
-                    bail!(
-                        "{0} is already installed with {1}, but not by Rustyard. Install it again in Rustyard to let Rustyard manage it.",
-                        plan.name,
-                        manager.label()
-                    );
-                }
+                check_copy(*job, &plan.name, *manager, || manager.has_installed(package))?;
                 progress(Progress::Run(cmd.display()));
-                cmd.run(interactive)?;
-            } else if !manager.has_installed(package) {
-                bail!(
-                    "{} is no longer installed with {}. Install it again in Rustyard.",
-                    plan.name,
-                    manager.label()
-                );
+                let console = console.fit_for(*manager, host.platform.os);
+                run_manager(&cmd, console, paths, progress)?;
+            } else {
+                check_copy(*job, &plan.name, *manager, || manager.has_installed(package))?;
             }
             // EXTERNAL: a package manager can be behind the project's latest release.
             let version = manager.installed_version(package).unwrap_or(base.version.clone());
@@ -561,6 +587,29 @@ pub fn remove(r: &Receipt, paths: &Paths, interactive: bool) -> Result<Removal> 
     receipts::delete(paths, &r.id)?;
     settle(paths, &r.id);
     Ok(out)
+}
+
+fn check_copy(
+    job: PackageJob,
+    name: &str,
+    manager: Manager,
+    have: impl FnOnce() -> std::result::Result<bool, TimedOut>,
+) -> Result<()> {
+    let has = match job {
+        PackageJob::Update => return Ok(()),
+        PackageJob::Install | PackageJob::Adopt => have().map_err(|TimedOut| Error::new(no_answer(manager, name)))?,
+    };
+    match (job, has) {
+        (PackageJob::Install, true) => bail!(
+            "{name} is already installed with {0}, but not by Rustyard. Install it again in Rustyard to let Rustyard manage it.",
+            manager.label()
+        ),
+        (PackageJob::Adopt, false) => bail!(
+            "{name} is no longer installed with {}. Install it again in Rustyard.",
+            manager.label()
+        ),
+        _ => Ok(()),
+    }
 }
 
 fn installed_by(job: PackageJob, before: Option<&Receipt>) -> Option<InstalledBy> {
