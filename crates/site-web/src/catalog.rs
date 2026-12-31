@@ -129,6 +129,18 @@ pub fn start(window: &Window, document: &Document, system: &'static str) {
         .ok()
         .map(|url| url.search_params());
     let param = |key: &str| params.as_ref().and_then(|p| p.get(key)).unwrap_or_default();
+    let chips = |key: &str| {
+        let buttons = elements::<HtmlElement>(document.query_selector_all(&format!(".filters [data-{key}]")));
+        let requested = param(key);
+        let selected = buttons
+            .iter()
+            .filter_map(|button| data(button, key))
+            .find(|value| value == &requested)
+            .unwrap_or_default();
+        (buttons, RefCell::new(selected))
+    };
+    let (cat_chips, category) = chips("category");
+    let (os_chips, os) = chips("os");
     let fields: Vec<&HtmlInputElement> = [&input, &filter].into_iter().flatten().collect();
     let search = if fields.is_empty() {
         None
@@ -139,10 +151,10 @@ pub fn start(window: &Window, document: &Document, system: &'static str) {
         window: window.clone(),
         document: document.clone(),
         shelves: elements(document.query_selector_all(".shelf")),
-        cat_chips: elements(document.query_selector_all(".filters [data-category]")),
+        cat_chips,
         features,
         unknown: unknown_line(document),
-        os_chips: elements(document.query_selector_all(".filters [data-os]")),
+        os_chips,
         sort: by_id("sort").and_then(|el| el.dyn_into().ok()),
         sort_default: html("sort-default"),
         more: html("more"),
@@ -158,22 +170,15 @@ pub fn start(window: &Window, document: &Document, system: &'static str) {
         system,
         search,
         limit: Cell::new(PAGE),
-        category: RefCell::new(param("category")),
+        category,
         need: RefCell::new(need_ids(&param("need"))),
         include_unknown: Cell::new(param("include_unknown") == "1"),
-        os: RefCell::new(String::new()),
+        os,
         active: Cell::new(-1),
     });
     catalog.listen();
-    let category = catalog.category.borrow().clone();
-    if !catalog
-        .cat_chips
-        .iter()
-        .any(|c| data(c, "category").as_deref() == Some(&category))
-    {
-        catalog.category.replace(String::new());
-    }
     catalog.press_categories();
+    Catalog::press(&catalog.os_chips, "os", &catalog.os.borrow());
     catalog.start_features();
     if catalog.search.is_some() {
         match catalog.fields().find(|f| !f.value().is_empty()) {
@@ -183,6 +188,16 @@ pub fn start(window: &Window, document: &Document, system: &'static str) {
                     field.set_value(&param("q"));
                 }
             }
+        }
+    }
+    if let Some(sort) = &catalog.sort {
+        if sort.value().is_empty() {
+            sort.set_value(&param("sort"));
+            if sort.selected_index() < 0 {
+                sort.set_value("");
+            }
+        } else {
+            catalog.remember();
         }
     }
     catalog.show();
@@ -320,6 +335,16 @@ fn arrange(offered: &[(String, usize)], all: &[&str]) -> Vec<(String, Option<usi
 
 fn finds(words: &[String], typed: &str) -> bool {
     typed.is_empty() || words.iter().any(|w| w.contains(typed))
+}
+
+fn input_method_key(composing: bool, code: u32) -> bool {
+    const PROCESS_KEY: u32 = 229;
+    composing || code == PROCESS_KEY
+}
+
+fn shortcut(e: &Event) -> Option<&KeyboardEvent> {
+    e.dyn_ref::<KeyboardEvent>()
+        .filter(|k| !input_method_key(k.is_composing(), k.key_code()))
 }
 
 fn goes_to_search(key: &str, command: bool) -> bool {
@@ -700,11 +725,15 @@ impl Catalog {
         };
         let q = self.query();
         let category = self.category.borrow().clone();
+        let os = self.os.borrow().clone();
+        let sort = self.sort.as_ref().map(HtmlSelectElement::value).unwrap_or_default();
         let need = self.need.borrow().join(",");
         let include_unknown = if self.include_unknown.get() { "1" } else { "" }.to_string();
         for (key, value) in [
             ("q", q),
             ("category", category),
+            ("os", os),
+            ("sort", sort),
             ("need", need),
             ("include_unknown", include_unknown),
         ] {
@@ -720,6 +749,7 @@ impl Catalog {
     }
 
     fn fresh(self: &Rc<Self>) {
+        self.remember();
         self.limit.set(PAGE);
         self.show();
     }
@@ -736,13 +766,11 @@ impl Catalog {
     }
 
     fn pick(self: &Rc<Self>, value: String) {
-        self.limit.set(PAGE);
         self.category.replace(value);
         self.press_categories();
         self.release_features_elsewhere();
         self.list_features();
-        self.remember();
-        self.show();
+        self.fresh();
     }
 
     fn feature_row(&self, id: &str) -> Option<&FeatureRow> {
@@ -888,7 +916,6 @@ impl Catalog {
     fn features_changed(self: &Rc<Self>) {
         self.press_features();
         self.list_features();
-        self.remember();
         self.fresh();
     }
 
@@ -936,7 +963,7 @@ impl Catalog {
             let Some(f) = &c.features else {
                 return;
             };
-            if f.panel.hidden() || e.dyn_ref::<KeyboardEvent>().is_none_or(|k| k.key() != "Escape") {
+            if f.panel.hidden() || shortcut(&e).is_none_or(|k| k.key() != "Escape") {
                 return;
             }
             e.prevent_default();
@@ -1014,7 +1041,6 @@ impl Catalog {
             on(field, "input", move |_| {
                 c.mirror(&from);
                 c.list_features();
-                c.remember();
                 c.fresh();
             });
             if let Some(form) = field.form() {
@@ -1028,7 +1054,7 @@ impl Catalog {
         if let Some(input) = &self.input {
             let field = input.clone();
             on(&self.document, "keydown", move |e| {
-                let Some(k) = e.dyn_ref::<KeyboardEvent>() else {
+                let Some(k) = shortcut(&e) else {
                     return;
                 };
                 let command = k.ctrl_key() || k.meta_key() || k.alt_key();
@@ -1049,7 +1075,7 @@ impl Catalog {
                 if c.suggest.as_ref().is_none_or(|s| s.hidden()) {
                     return;
                 }
-                let Some(key) = e.dyn_ref::<KeyboardEvent>().map(|k| k.key()) else {
+                let Some(key) = shortcut(&e).map(|k| k.key()) else {
                     return;
                 };
                 match key.as_str() {
@@ -1101,7 +1127,6 @@ impl Catalog {
             let c = self.clone();
             on(&u.button, "click", move |_| {
                 c.include_unknown.set(!c.include_unknown.get());
-                c.remember();
                 c.fresh();
             });
         }
@@ -1167,6 +1192,15 @@ mod tests {
             ],
             "features no app here is known to have follow, without a count"
         );
+    }
+
+    #[test]
+    fn catalog_shortcuts_leave_composition_to_the_input_method() {
+        for code in [13, 27, 38, 40, 191] {
+            assert!(input_method_key(true, code));
+            assert!(!input_method_key(false, code));
+        }
+        assert!(input_method_key(false, 229));
     }
 
     #[test]

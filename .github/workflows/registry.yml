@@ -5,6 +5,9 @@ name: Registry
 # release files were replaced, stays at its published entry, and the publish
 # job opens an issue labelled `registry-alert` for it (see registry/security.toml).
 # Only those holds open issues; smaller warnings stay in the build log.
+# After a full run the publish job closes the issues of applications that are
+# no longer held. Other runs look up only some applications, so they close
+# none. The label `hold` keeps an issue open.
 # The website generator lives in crates/core but builds nothing here, and
 # every run makes several GitHub API calls per app; leave it to the Site
 # workflow so site changes do not use up the hourly API limit.
@@ -77,7 +80,7 @@ jobs:
           # so a few pushes could use up the token's hourly limit. A change
           # to the lookup code is tried on a sample of real applications
           # instead; the rest come from the published index.
-          if grep '^crates/core/' <<<"$changed" | grep -qvE '^crates/core/src/bin/rustyard-site(\.rs$|/)'; then
+          if grep -qvE '^crates/core/src/bin/rustyard-site(\.rs$|/)' < <(grep '^crates/core/' <<<"$changed"); then
             echo "crates/core changed: looking up 40 applications and the changed manifests."
             cargo run -q -p rustyard-core --bin rustyard-registry -- published-file index.json previous.json
             cargo run -q -p rustyard-core --bin rustyard-registry -- build registry index.json \
@@ -89,8 +92,9 @@ jobs:
           cargo run -q -p rustyard-core --bin rustyard-registry -- check registry "${ids[@]}"
       # Looking up every application takes at least three GitHub requests each.
       # The daily run does that (or run this by hand with `full`); others look
-      # up the manifests that differ from the published index and the
-      # applications with a new release, found 50 to a request.
+      # up the manifests that differ from the published index, the applications
+      # with an accept in security.toml that it does not list, and those with a
+      # new release, found 50 to a request.
       # Both read the published index: to reuse entries, and to compare against.
       - name: Resolve repositories and release assets
         if: github.event_name != 'pull_request'
@@ -121,10 +125,12 @@ jobs:
         if: github.event_name != 'pull_request'
         with:
           name: index
-          # alerts.md exists only when something needs a maintainer.
+          # alerts.md exists only when something needs a maintainer,
+          # settled.txt only after a full run.
           path: |
             index.json
             alerts.md
+            settled.txt
 
   publish:
     if: github.event_name != 'pull_request'
@@ -199,3 +205,28 @@ jobs:
               fi
             fi
           done
+      # settled.txt has the applications this run looked up and offers as it
+      # found them. One that is neither there nor in alerts.md was not settled,
+      # such as when GitHub did not answer about its build attestation.
+      - name: Close issues for applications no longer held
+        if: hashFiles('settled.txt') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue list --label registry-alert --state open --limit 500 --json number,title,labels \
+            --jq '.[] | select(all(.labels[]; .name != "hold"))
+              | select(.title | startswith("Registry alert: "))
+              | [.number, (.title | ltrimstr("Registry alert: "))] | @tsv' > open.tsv
+          while IFS=$'\t' read -r num id; do
+            offered=$(awk -v id="$id" '$1 == id' settled.txt)
+            if [ -n "$offered" ]; then
+              comment="Solved: Rustyard now offers \`$offered\`."
+            elif [ ! -e "registry/apps/$id.toml" ]; then
+              comment="Solved: Rustyard no longer lists \`$id\`."
+            elif jq -e --arg id "$id" 'any(.blocked[]?; .app == $id and .versions == null and .sha256 == null)' index.json >/dev/null; then
+              comment="Solved: \`$id\` is pulled in registry/security.toml, so Rustyard does not offer it."
+            else
+              continue
+            fi
+            gh issue close "$num" --comment "$comment" </dev/null
+          done < open.tsv

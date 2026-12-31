@@ -1,0 +1,9 @@
+name = "Brisa"
+repository = "https://github.com/deverik159/brisa-rs"
+category = "system"
+gui = true
+keywords = ["uninstaller", "leftovers", "startup", "debloat", "drivers", "junk"]
+
+[install.windows]
+type = "github-release"
+asset_pattern = "brisa.exe"

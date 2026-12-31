@@ -1,0 +1,16 @@
+name = "CrunchPad"
+repository = "https://github.com/NilotpalBaruah42/Crunchpad"
+description = "Pure-Rust native Windows 11 Notepad replacement with Brave-style tabs, tab groups, and rich formatting."
+category = "productivity"
+icon = "https://raw.githubusercontent.com/NilotpalBaruah42/Crunchpad/main/resources/icon.png"
+binaries = ["crunchpad"]
+gui = true
+keywords = ["notepad", "windows-notepad", "text-editor", "tab-groups", "rich-text", "tables", "win32", "gdi-plus", "dark-mode", "native"]
+alternatives_to = [
+  { name = "windows-notepad", notes = "Full pure-Rust native Win32/GDI+ replacement for Windows 11 Notepad with Dark/Light/System themes, full-page Settings, rich formatting toolbar (headings, lists, bold, italic, strikethrough, links, bordered tables with row/column editing, highlighter), and Brave-style tabs with tab groups, pin/lock, duplicate, reopen closed tab/group, and tab search." },
+]
+
+[install.windows]
+type = "binary"
+asset_pattern = "CrunchPad-*-x64-portable.exe"
+arches = ["x86_64"]

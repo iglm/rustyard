@@ -1,0 +1,15 @@
+name = "ClipaAe"
+repository = "https://github.com/DaviFernandesDaSilva/ClipaAe"
+description = "Game clip recorder for Windows. Keeps a replay buffer running while you play and saves the last minutes with one hotkey, with a clip library, favorites, tags and compression presets for Discord and WhatsApp."
+category = "games"
+alternatives_to = [
+  { name = "medal", relation = "partial", notes = "Covers clipping with a hotkey, a clip library with favorites and tags, and compression presets sized for Discord and WhatsApp. Missing: cloud storage, a community feed, automatic highlights and a mobile app. Keep Medal for those.", compared_on = "windows", checked = "2026-12-30" },
+  { name = "nvidia-app", relation = "partial", notes = "Covers ShadowPlay's Instant Replay on NVIDIA, AMD or Intel graphics. Missing: HDR recording, Highlights, game filters, the performance overlay and driver updates. Keep the NVIDIA App for those.", compared_on = "windows", checked = "2026-12-30" },
+]
+gui = true
+keywords = ["clips", "clipping", "instant replay", "replay buffer", "game recorder", "screen recorder", "highlights", "discord", "gaming"]
+
+[install.windows]
+type = "exe"
+asset_pattern = "ClipaAe_*_x64-setup.exe"
+arches = ["x86_64"]

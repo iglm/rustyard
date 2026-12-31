@@ -1,0 +1,120 @@
+[gpu-rendering]
+state = "yes"
+source = "author"
+evidence = "https://github.com/ChroniCat/CELLAN/blob/fda520bc5efc22e27e23f9c64cdad617a8e9cf70/README.md"
+quote = "Adaptive wgpu (DX12 / Vulkan) and OpenGL 3.3 (glow) dual backends with hardware dual-source-blended DirectWrite ClearType subpixel rendering, crisp 150%+ high-DPI scaling, and pixel-aligned vector icons."
+checked = "2026-12-28"
+
+[themes]
+state = "yes"
+source = "author"
+evidence = "https://github.com/ChroniCat/CELLAN/blob/fda520bc5efc22e27e23f9c64cdad617a8e9cf70/README.md"
+quote = "Built-in Light, EyeCare, Dark, and HighContrast themes with automatic Windows system-theme following and 90%–150% global UI scaling"
+checked = "2026-12-28"
+
+[accessibility]
+state = "yes"
+source = "author"
+evidence = "https://github.com/ChroniCat/CELLAN/blob/fda520bc5efc22e27e23f9c64cdad617a8e9cf70/README.md"
+quote = "Windows UI Automation (UIA) accessibility support."
+checked = "2026-12-28"
+
+[tabs]
+state = "yes"
+source = "author"
+evidence = "https://github.com/ChroniCat/CELLAN/blob/fda520bc5efc22e27e23f9c64cdad617a8e9cf70/README.md"
+quote = "Chrome-style document tabs, million-row virtual scrolling, fuzzy Command Palette (Ctrl+Q), and Windows UI Automation (UIA) accessibility support."
+checked = "2026-12-28"
+
+[command-palette]
+state = "yes"
+source = "author"
+evidence = "https://github.com/ChroniCat/CELLAN/blob/fda520bc5efc22e27e23f9c64cdad617a8e9cf70/README.md"
+quote = "plus Chrome-style document tabs, million-row virtual scrolling, fuzzy Command Palette (Ctrl+Q), and Windows UI Automation (UIA) accessibility support."
+checked = "2026-12-28"
+
+[pdf]
+state = "yes"
+source = "author"
+evidence = "https://github.com/ChroniCat/CELLAN/blob/fda520bc5efc22e27e23f9c64cdad617a8e9cf70/README.md"
+quote = "Unified vector page layout, native Windows GDI printing, and PDF export."
+checked = "2026-12-28"
+
+[ai-assistant]
+state = "yes"
+source = "author"
+evidence = "https://github.com/ChroniCat/CELLAN/blob/fda520bc5efc22e27e23f9c64cdad617a8e9cf70/README.md"
+quote = "just a single portable CELLAN.exe delivering high-compatibility spreadsheet editing, real-time peer-to-peer LAN collaboration, and a private local/intranet AI assistant."
+checked = "2026-12-28"
+
+[local-models]
+state = "partial"
+source = "author"
+evidence = "https://github.com/ChroniCat/CELLAN/blob/fda520bc5efc22e27e23f9c64cdad617a8e9cf70/README.md"
+quote = "paired with an OpenAI-compatible AI assistant that talks directly to your local or intranet LLMs (vLLM, Ollama, DeepSeek, etc.)."
+checked = "2026-12-28"
+note = "Connects to a local OpenAI-compatible model server such as Ollama or vLLM, which you run separately."
+
+[bring-your-own-key]
+state = "yes"
+source = "author"
+evidence = "https://github.com/ChroniCat/CELLAN/blob/fda520bc5efc22e27e23f9c64cdad617a8e9cf70/README.md"
+quote = "OpenAI-compatible streaming SSE client supporting both native Tool Calling and plain-text <tool_call> gateways, with API keys encrypted via Windows DPAPI."
+checked = "2026-12-28"
+
+[sandboxing]
+state = "yes"
+source = "author"
+evidence = "https://github.com/ChroniCat/CELLAN/blob/fda520bc5efc22e27e23f9c64cdad617a8e9cf70/README.md"
+quote = "read-only file/folder mounts, and an isolated Python sandbox—never treating cell text as control instructions."
+checked = "2026-12-28"
+
+[backups]
+state = "yes"
+source = "author"
+evidence = "https://github.com/ChroniCat/CELLAN/blob/fda520bc5efc22e27e23f9c64cdad617a8e9cf70/README.md"
+quote = "Automatic background recovery drafts for both untitled and saved workbooks, plus local version history under File → Info with copy export."
+checked = "2026-12-28"
+
+[works-offline]
+state = "yes"
+source = "author"
+evidence = "https://github.com/ChroniCat/CELLAN/blob/fda520bc5efc22e27e23f9c64cdad617a8e9cf70/README.md"
+quote = "It is built as a fast, offline-first Excel alternative for corporate intranets, finance teams, SMB/NAS shared folders, and air-gapped local networks"
+checked = "2026-12-28"
+
+[no-account]
+state = "yes"
+source = "author"
+evidence = "https://github.com/ChroniCat/CELLAN/blob/fda520bc5efc22e27e23f9c64cdad617a8e9cf70/README.md"
+quote = "no central server, no Docker, no cloud account, and no Microsoft Office or runtime dependencies"
+checked = "2026-12-28"
+
+[collaboration]
+state = "yes"
+source = "author"
+evidence = "https://github.com/ChroniCat/CELLAN/blob/fda520bc5efc22e27e23f9c64cdad617a8e9cf70/README.md"
+quote = "Real-time sync covers peer selection cursors, cell edits, cell-level edit leases, threaded comments, and structural changes."
+checked = "2026-12-28"
+
+[peer-to-peer]
+state = "yes"
+source = "author"
+evidence = "https://github.com/ChroniCat/CELLAN/blob/fda520bc5efc22e27e23f9c64cdad617a8e9cf70/README.md"
+quote = "no central server, no Docker, no cloud account, and no Microsoft Office or runtime dependencies—just a single portable CELLAN.exe delivering high-compatibility spreadsheet editing, real-time peer-to-peer LAN collaboration"
+checked = "2026-12-28"
+
+[auto-update]
+state = "partial"
+source = "author"
+evidence = "https://github.com/ChroniCat/CELLAN/blob/fda520bc5efc22e27e23f9c64cdad617a8e9cf70/README.md"
+quote = "ECDSA P-256 signature verification and self-contained CLNUPD01 trailer packaging enable silent LAN updates and peer-to-peer relay seeding between collaborating clients."
+checked = "2026-12-28"
+note = "Silent ECDSA-signed self-updates work over a configured intranet update server or peer-to-peer LAN seeding."
+
+[single-binary]
+state = "yes"
+source = "author"
+evidence = "https://github.com/ChroniCat/CELLAN/blob/fda520bc5efc22e27e23f9c64cdad617a8e9cf70/README.md"
+quote = "Statically linked CRT (+crt-static) with embedded SIL OFL font subsets—double-click CELLAN.exe with no WebView2, .NET, Office, or VC++ Redistributable required."
+checked = "2026-12-28"

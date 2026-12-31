@@ -14,10 +14,154 @@ pub enum ThemeChoice {
     Light,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Locale {
+    #[default]
+    En,
+    ZhCn,
+    Ja,
+    Ru,
+    Tr,
+    Uk,
+    Vi,
+}
+
+impl Locale {
+    pub const ALL: [Locale; 7] = [
+        Locale::En,
+        Locale::ZhCn,
+        Locale::Ja,
+        Locale::Ru,
+        Locale::Tr,
+        Locale::Uk,
+        Locale::Vi,
+    ];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Locale::En => "en",
+            Locale::ZhCn => "zh-CN",
+            Locale::Ja => "ja",
+            Locale::Ru => "ru",
+            Locale::Tr => "tr",
+            Locale::Uk => "uk",
+            Locale::Vi => "vi",
+        }
+    }
+
+    pub fn native_name(self) -> &'static str {
+        match self {
+            Locale::En => "English",
+            Locale::ZhCn => "简体中文",
+            Locale::Ja => "日本語",
+            Locale::Ru => "Русский",
+            Locale::Tr => "Türkçe",
+            Locale::Uk => "Українська",
+            Locale::Vi => "Tiếng Việt",
+        }
+    }
+
+    /// Maps a POSIX or BCP 47 language tag (such as `zh_CN.UTF-8` or `ja-JP`)
+    /// to a supported locale. Traditional Chinese tags return `None` until a
+    /// Traditional Chinese catalog exists.
+    pub fn from_tag(tag: &str) -> Option<Locale> {
+        let stripped = tag.trim().split(['.', '@']).next().unwrap_or("");
+        if stripped.is_empty() {
+            return None;
+        }
+        let normalized = stripped.replace('_', "-").to_ascii_lowercase();
+        if matches!(normalized.as_str(), "c" | "posix") {
+            return None;
+        }
+        let mut parts = normalized.split('-');
+        match parts.next()? {
+            "en" => Some(Locale::En),
+            "ja" => Some(Locale::Ja),
+            "ru" => Some(Locale::Ru),
+            "tr" => Some(Locale::Tr),
+            "uk" => Some(Locale::Uk),
+            "vi" => Some(Locale::Vi),
+            "zh" => {
+                let traditional = parts.any(|p| matches!(p, "hant" | "tw" | "hk" | "mo"));
+                if traditional { None } else { Some(Locale::ZhCn) }
+            }
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LanguageChoice {
+    #[default]
+    #[serde(rename = "system")]
+    System,
+    #[serde(rename = "en")]
+    En,
+    #[serde(rename = "zh-CN")]
+    ZhCn,
+    #[serde(rename = "ja")]
+    Ja,
+    #[serde(rename = "ru")]
+    Ru,
+    #[serde(rename = "tr")]
+    Tr,
+    #[serde(rename = "uk")]
+    Uk,
+    #[serde(rename = "vi")]
+    Vi,
+}
+
+impl LanguageChoice {
+    pub const ALL: [LanguageChoice; 8] = [
+        LanguageChoice::System,
+        LanguageChoice::En,
+        LanguageChoice::ZhCn,
+        LanguageChoice::Ja,
+        LanguageChoice::Ru,
+        LanguageChoice::Tr,
+        LanguageChoice::Uk,
+        LanguageChoice::Vi,
+    ];
+
+    pub fn resolve(self, system: Locale) -> Locale {
+        match self {
+            LanguageChoice::System => system,
+            LanguageChoice::En => Locale::En,
+            LanguageChoice::ZhCn => Locale::ZhCn,
+            LanguageChoice::Ja => Locale::Ja,
+            LanguageChoice::Ru => Locale::Ru,
+            LanguageChoice::Tr => Locale::Tr,
+            LanguageChoice::Uk => Locale::Uk,
+            LanguageChoice::Vi => Locale::Vi,
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<LanguageChoice> {
+        if key.trim().eq_ignore_ascii_case("system") {
+            return Some(LanguageChoice::System);
+        }
+        Locale::from_tag(key).map(|locale| match locale {
+            Locale::En => LanguageChoice::En,
+            Locale::ZhCn => LanguageChoice::ZhCn,
+            Locale::Ja => LanguageChoice::Ja,
+            Locale::Ru => LanguageChoice::Ru,
+            Locale::Tr => LanguageChoice::Tr,
+            Locale::Uk => LanguageChoice::Uk,
+            Locale::Vi => LanguageChoice::Vi,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub theme: ThemeChoice,
+    #[serde(
+        default,
+        skip_serializing_if = "is_system_language",
+        deserialize_with = "known_language"
+    )]
+    pub language: LanguageChoice,
     #[serde(deserialize_with = "current_registry_url")]
     pub registry_url: String,
     /// Allow installing through package managers already on this machine
@@ -34,12 +178,16 @@ pub struct Config {
     /// Off for every application unless the user turns it on.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub auto_update: BTreeSet<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_update_paused_until: Option<u64>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub start_menu_answered: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub star_asked: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub oxidize_seen: bool,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub hidden_programs: BTreeSet<String>,
     /// Set when config.toml holds settings that were neither loaded nor kept.
     /// Only `load_noting` can set it; visible so `..Config::default()` works.
     #[doc(hidden)]
@@ -54,6 +202,15 @@ pub struct Unsaved(Option<Why>);
 enum Why {
     NotOpened,
     NotKept,
+}
+
+fn is_system_language(choice: &LanguageChoice) -> bool {
+    *choice == LanguageChoice::System
+}
+
+// EXTERNAL: a config saved by a newer Rustyard may name a language this version does not know.
+fn known_language<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<LanguageChoice, D::Error> {
+    Ok(LanguageChoice::from_key(&String::deserialize(d)?).unwrap_or(LanguageChoice::System))
 }
 
 // EXTERNAL: a config saved by a newer Rustyard may name a manager this version does not know.
@@ -105,19 +262,27 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             theme: ThemeChoice::System,
+            language: LanguageChoice::System,
             registry_url: registry::DEFAULT_URL.to_string(),
             use_package_managers: true,
             install_with: None,
             auto_update: BTreeSet::new(),
+            auto_update_paused_until: None,
             start_menu_answered: false,
             star_asked: false,
             oxidize_seen: false,
+            hidden_programs: BTreeSet::new(),
             unsaved: Unsaved(None),
         }
     }
 }
 
 impl Config {
+    pub fn auto_update_pause_left(&self) -> Option<std::time::Duration> {
+        let seconds = self.auto_update_paused_until?.checked_sub(crate::policy::now_secs())?;
+        (seconds > 0).then_some(std::time::Duration::from_secs(seconds))
+    }
+
     pub fn load(paths: &Paths) -> Config {
         Config::load_noting(paths).0
     }
@@ -160,6 +325,16 @@ impl Config {
                 );
                 (Config::unsaved(Why::NotKept), Some(note))
             }
+        }
+    }
+
+    pub fn read_only(paths: &Paths) -> Result<Config> {
+        let file = &paths.config_file;
+        match std::fs::read_to_string(file) {
+            Ok(text) => toml::from_str(&text)
+                .map_err(|_| crate::Error::new(format!("could not read the settings in {}", file.display()))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(crate::io_at("read", file)(e)),
         }
     }
 
@@ -221,6 +396,83 @@ mod tests {
         let own = "https://example.com/mirror/index.json";
         assert_eq!(read(own).registry_url, own);
         assert_eq!(Config::default().registry_url, registry::DEFAULT_URL);
+    }
+
+    #[test]
+    fn locale_tags_parse_supported_languages_and_skip_traditional_chinese() {
+        for (tag, expected) in [
+            ("en", Some(Locale::En)),
+            ("en-US", Some(Locale::En)),
+            ("en_GB.UTF-8", Some(Locale::En)),
+            ("zh", Some(Locale::ZhCn)),
+            ("zh-CN", Some(Locale::ZhCn)),
+            ("zh_CN.UTF-8", Some(Locale::ZhCn)),
+            ("zh-Hans-CN", Some(Locale::ZhCn)),
+            ("zh-SG", Some(Locale::ZhCn)),
+            ("zh-TW", None),
+            ("zh-Hant-HK", None),
+            ("zh_MO.UTF-8", None),
+            ("ja", Some(Locale::Ja)),
+            ("ja-JP", Some(Locale::Ja)),
+            ("ru", Some(Locale::Ru)),
+            ("RU", Some(Locale::Ru)),
+            ("ru-RU", Some(Locale::Ru)),
+            ("ru_RU.UTF-8", Some(Locale::Ru)),
+            ("ru-KZ", Some(Locale::Ru)),
+            ("tr", Some(Locale::Tr)),
+            ("TR", Some(Locale::Tr)),
+            ("tr-TR", Some(Locale::Tr)),
+            ("tr_TR.UTF-8", Some(Locale::Tr)),
+            ("uk", Some(Locale::Uk)),
+            ("uk-UA", Some(Locale::Uk)),
+            ("uk_UA.UTF-8", Some(Locale::Uk)),
+            ("vi", Some(Locale::Vi)),
+            ("vi-VN", Some(Locale::Vi)),
+            ("vi_VN.UTF-8", Some(Locale::Vi)),
+            ("ruby", None),
+            ("ja_JP.UTF-8@variant", Some(Locale::Ja)),
+            ("fr-FR", None),
+            ("C", None),
+            ("POSIX", None),
+            ("", None),
+        ] {
+            assert_eq!(Locale::from_tag(tag), expected, "{tag}");
+        }
+    }
+
+    #[test]
+    fn language_choice_round_trips_and_tolerates_unknown_values() {
+        let default = Config::default();
+        assert_eq!(default.language, LanguageChoice::System);
+        assert!(!toml::to_string(&default).unwrap().contains("language"));
+
+        for (choice, expected_key) in [
+            (LanguageChoice::En, "en"),
+            (LanguageChoice::ZhCn, "zh-CN"),
+            (LanguageChoice::Ja, "ja"),
+            (LanguageChoice::Ru, "ru"),
+            (LanguageChoice::Tr, "tr"),
+            (LanguageChoice::Uk, "uk"),
+            (LanguageChoice::Vi, "vi"),
+        ] {
+            let cfg = Config {
+                language: choice,
+                ..default.clone()
+            };
+            let text = toml::to_string(&cfg).unwrap();
+            assert!(text.contains(&format!("language = \"{expected_key}\"")), "{text}");
+            assert_eq!(toml::from_str::<Config>(&text).unwrap().language, choice);
+        }
+
+        let old: Config = toml::from_str("theme = \"dark\"\n").unwrap();
+        assert_eq!(old.language, LanguageChoice::System);
+
+        let future: Config = toml::from_str("language = \"fr\"\n").unwrap();
+        assert_eq!(future.language, LanguageChoice::System);
+
+        assert!(toml::from_str::<Config>("language = 123\n").is_err());
+        assert_eq!(LanguageChoice::System.resolve(Locale::Ja), Locale::Ja);
+        assert_eq!(LanguageChoice::ZhCn.resolve(Locale::Ja), Locale::ZhCn);
     }
 }
 

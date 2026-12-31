@@ -13,10 +13,10 @@ alternatives_to = [
 
 [install.windows]
 type = "msi"
-asset_pattern = "retroly.msi"
+asset_pattern = "retroly_*.msi"
 arches = ["x86_64"]
 
 [install.linux]
 type = "appimage"
-asset_pattern = "retroly.appimage"
+asset_pattern = "retroly_*.appimage"
 arches = ["x86_64"]

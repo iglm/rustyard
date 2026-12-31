@@ -1,0 +1,23 @@
+name = "LaterMD"
+repository = "https://github.com/ailater/LaterMD"
+description = "跨平台 Markdown 工具：写作 / 源码 / 对照三态视图，AI 流式写作、Git 只读审阅与 Mermaid 预览"
+alternatives_to = [
+  { name = "typora", relation = "partial",
+    notes = "开源 MIT 的 Markdown 编辑器，提供实时富渲染、写作/源码/对照三态视图、AI 流式写作与 Git 只读审阅。需要 Typora 更成熟的导出与主题生态时可保留 Typora。",
+    compared_on = "macos", checked = "2026-12-31" },
+]
+category = "productivity"
+gui = true
+keywords = ["markdown", "editor", "wysiwyg", "live preview", "ai writing"]
+
+[install.windows]
+type = "zip"
+asset_pattern = "latermd-x86_64-pc-windows-msvc.zip"
+
+[install.macos]
+type = "dmg"
+asset_pattern = "latermd-v*-universal2-apple-darwin.dmg"
+
+[install.linux]
+type = "tar.xz"
+asset_pattern = "latermd-x86_64-unknown-linux-gnu.tar.xz"

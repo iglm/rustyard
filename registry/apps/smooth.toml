@@ -1,0 +1,9 @@
+name = "Smooth"
+repository = "https://github.com/fursonek/smooth"
+category = "system"
+gui = true
+keywords = ["taskbar", "shell", "dock", "launcher", "alt-tab", "clipboard"]
+
+[install.windows]
+type = "github-release"
+asset_pattern = "smooth.exe"

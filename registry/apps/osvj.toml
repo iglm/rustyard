@@ -1,0 +1,14 @@
+name = "OSVJ"
+repository = "https://github.com/byKarpe/OSVJ"
+description = "Mezclador audiovisual VJ en directo con motor Rust (wgpu, DXV3, audio, MIDI/OSC/DMX) e interfaz Tauri + Svelte, mapeo de salidas y consola LightShow DMX."
+icon = "https://raw.githubusercontent.com/byKarpe/OSVJ/HEAD/desktop/src-tauri/icons/icon.png"
+category = "media"
+gui = true
+binaries = ["OSVJ", "OSVJ-Clasico"]
+keywords = ["vj", "video mixer", "live visuals", "dxv", "dmx", "lightshow", "projection mapping", "midi", "osc"]
+good_to_know = ["goes-online", "ready-made-parts"]
+
+[install.windows]
+type = "zip"
+asset_pattern = "OSVJ-*-win64.zip"
+arches = ["x86_64"]

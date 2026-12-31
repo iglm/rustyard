@@ -1,12 +1,14 @@
 use super::audit::{AppReview, Check, FileRef, Outcome, Target, plain};
 use super::flagged::{self, Detections, Flagged, Submission};
 use super::package_names::{self, PackageData, Upstream};
+use super::reconcile::installable;
 use super::release_files::{linux_file, offered_files};
 use super::resolve::enrich;
 use super::source_commit;
 use rustyard_core::github;
+use rustyard_core::good_to_know::Point;
 use rustyard_core::languages::Languages;
-use rustyard_core::manifest::{Manifest, Source};
+use rustyard_core::manifest::{Kind, Manifest, Source};
 use rustyard_core::net;
 use rustyard_core::policy::{ESTABLISHED_DAYS, Policy, rfc3339};
 use rustyard_core::registry::{self, App};
@@ -165,10 +167,9 @@ pub fn reason(submitted: &Manifest, base: Option<&Manifest>, recheck: bool) -> O
     }
 }
 
-pub fn files(m: &Manifest, assets: &[rustyard_core::assets::Asset]) -> Vec<File> {
-    let mut out: Vec<File> = offered_files(m, assets)
-        .into_iter()
-        .map(|a| File {
+impl From<rustyard_core::assets::Asset> for File {
+    fn from(a: rustyard_core::assets::Asset) -> File {
+        File {
             sha256: a
                 .digest
                 .as_deref()
@@ -176,8 +177,80 @@ pub fn files(m: &Manifest, assets: &[rustyard_core::assets::Asset]) -> Vec<File>
                 .map(str::to_ascii_lowercase),
             name: a.name,
             url: a.url,
-        })
+        }
+    }
+}
+
+pub struct ToCheck {
+    pub files: Vec<File>,
+    pub fits: bool,
+}
+
+pub fn to_check(app: &App, release: Option<&github::Release>) -> ToCheck {
+    let offered = files(&app.manifest, &app.meta.assets);
+    if !offered.is_empty() || app.manifest.kind != Kind::Application || has_package(app) {
+        return ToCheck {
+            files: offered,
+            fits: true,
+        };
+    }
+    let in_release = release.map(|r| r.assets()).unwrap_or_default();
+    ToCheck {
+        files: in_release
+            .into_iter()
+            .filter(|a| installable(&a.name))
+            .map(File::from)
+            .collect(),
+        fits: false,
+    }
+}
+
+fn has_package(app: &App) -> bool {
+    let m = &app.manifest;
+    !m.packages.is_empty()
+        || app.meta.crate_name.is_some()
+        || m.install.values().any(|o| matches!(o.source(), Ok(Source::Package(_))))
+}
+
+fn nothing_fits(app: &App, files: &[File], warnings: &[String]) -> String {
+    const SHOWN: usize = 5;
+    let quoted = |names: Vec<&str>| {
+        let more = names.len().saturating_sub(SHOWN);
+        let shown: Vec<String> = names.iter().take(SHOWN).map(|n| format!("`{}`", plain(n))).collect();
+        match more {
+            0 => shown.join(", "),
+            _ => format!("{} and {more} more", shown.join(", ")),
+        }
+    };
+    let release = app
+        .meta
+        .latest_version
+        .as_deref()
+        .map_or("The repository".to_string(), |v| format!("Release `{}`", plain(v)));
+    let mut text = match files {
+        [] => format!("{release} has no file Rustyard can install, and the entry names no package."),
+        _ => format!(
+            "{release} has no file that fits this entry, so there is nothing to install. It has {}.",
+            quoted(files.iter().map(|f| f.name.as_str()).collect())
+        ),
+    };
+    let patterns: Vec<&str> = app
+        .manifest
+        .install
+        .values()
+        .filter_map(|o| o.asset_pattern.as_deref())
         .collect();
+    if !patterns.is_empty() {
+        text.push_str(&format!(" The entry looks for {}.", quoted(patterns)));
+    }
+    for w in warnings {
+        text.push_str(&format!(" Also, {}.", plain(w)));
+    }
+    text
+}
+
+pub fn files(m: &Manifest, assets: &[rustyard_core::assets::Asset]) -> Vec<File> {
+    let mut out: Vec<File> = offered_files(m, assets).into_iter().map(File::from).collect();
     for o in m.install.values() {
         if let (Ok(Source::Url(_)), Some(url)) = (o.source(), &o.url)
             && !out.iter().any(|f| &f.url == url)
@@ -486,6 +559,34 @@ impl ScanCheck {
     }
 }
 
+const A_GUESS: &str = "The name ends in `!ml`: its machine learning guessed, and no known malware matched.";
+const A_MAINTAINER_DECIDES: &str = "One engine alone is often wrong, so a maintainer decides.";
+
+fn only_when_the_rest_holds(mut guess: Check, review: &AppReview) -> Check {
+    if guess.outcome != Outcome::Noted {
+        return guess;
+    }
+    let passed = |name: &str| {
+        review
+            .checks
+            .iter()
+            .any(|c| c.name == name && c.outcome == Outcome::Pass)
+    };
+    let left_out = |points: &Vec<Point>| !points.contains(&Point::DefenderWarning);
+    let missing = if !passed(PROVENANCE) || !passed(source_commit::SOURCE_COMMIT) {
+        "GitHub does not confirm that every file was built from the commit the source review reads."
+    } else if review.good_to_know.as_ref().is_some_and(left_out) {
+        "`good_to_know` in the app's file leaves out `defender-warning`, so its page would not say it."
+    } else {
+        return guess;
+    };
+    guess.outcome = Outcome::Human;
+    guess.detail = guess
+        .detail
+        .replace(A_GUESS, &format!("{missing} {A_MAINTAINER_DECIDES}"));
+    guess
+}
+
 fn virustotal_check(files: &[File], scanned: Option<Vec<Scanned>>, now: u64) -> ScanCheck {
     if files.is_empty() {
         return ScanCheck::nothing(Check::new(
@@ -505,6 +606,7 @@ fn virustotal_check(files: &[File], scanned: Option<Vec<Scanned>>, now: u64) -> 
     let mut outcome = Outcome::Pass;
     let mut flagged = Vec::new();
     let mut only_defender = Vec::new();
+    let mut to_report = Vec::new();
     let mut most_flags = 0;
     let mut waits = false;
     let mut out_of_budget = Vec::new();
@@ -529,7 +631,13 @@ fn virustotal_check(files: &[File], scanned: Option<Vec<Scanned>>, now: u64) -> 
             Verdict::Done(s) if s.only_defender() => {
                 let found = format!("{}, 1 of {} engines", defender_name(s), s.engines);
                 only_defender.push(format!("{name} ({found})"));
-                (Outcome::Human, format!("👀 Only Microsoft Defender flags it: {found}"))
+                to_report.push(format!("{name} ({})", defender_name(s)));
+                let (outcome, icon) = if s.only_defender_guesses() {
+                    (Outcome::Noted, "⚠️")
+                } else {
+                    (Outcome::Human, "👀")
+                };
+                (outcome, format!("{icon} Only Microsoft Defender flags it: {found}"))
             }
             Verdict::Done(s) if !s.clean() => {
                 let by = engine_list(s.flagged_by.keys());
@@ -572,12 +680,18 @@ fn virustotal_check(files: &[File], scanned: Option<Vec<Scanned>>, now: u64) -> 
         outcome = Outcome::Wait;
     }
     let n = files.len();
+    let alone = format!(
+        "Only Microsoft Defender flags {}: {} of its {n} files.",
+        only_defender.join(", "),
+        only_defender.len()
+    );
     let detail = match outcome {
-        Outcome::Pass | Outcome::Noted | Outcome::Unproven if most_flags > 0 => format!(
+        Outcome::Noted => format!("{alone} {A_GUESS}"),
+        Outcome::Pass | Outcome::Unproven if most_flags > 0 => format!(
             "No more than {MAX_OTHER_FLAGS} of {engines} engines flag any of its {n} files, and Microsoft Defender is \
              not one of them."
         ),
-        Outcome::Pass | Outcome::Noted | Outcome::Unproven => {
+        Outcome::Pass | Outcome::Unproven => {
             format!("0 of {engines} engines flag any of its {n} files.")
         }
         Outcome::Fail => format!("{}.", flagged.join("; ")),
@@ -587,15 +701,14 @@ fn virustotal_check(files: &[File], scanned: Option<Vec<Scanned>>, now: u64) -> 
             out_of_budget.len()
         ),
         Outcome::Wait => "Still analysing: see the table below.".to_string(),
-        Outcome::Human if !only_defender.is_empty() => format!(
-            "Only Microsoft Defender flags {}: {} of its {n} files. One engine alone is often wrong, \
-             so a maintainer decides.",
-            only_defender.join(", "),
-            only_defender.len()
-        ),
+        Outcome::Human if !only_defender.is_empty() => format!("{alone} {A_MAINTAINER_DECIDES}"),
         Outcome::Human => "Not scanned in full: see the table below.".to_string(),
     };
     let mut check = Check::new(VIRUSTOTAL, outcome, detail);
+    if !to_report.is_empty() {
+        check.points = Some(vec![Point::DefenderWarning]);
+        check.to_report = to_report;
+    }
     if outcome == Outcome::Wait {
         let next_day = (now / DAY_SECS + 1) * DAY_SECS;
         check.until = Some(rfc3339(if out_of_budget.is_empty() {
@@ -799,9 +912,10 @@ impl Prepared {
                 .collect(),
         };
         let detections = scanned.detections();
+        let check = only_when_the_rest_holds(scanned.check, &review);
         review
             .checks
-            .push(flagged::compare(scanned.check, list, &submission, &detections));
+            .push(flagged::compare(check, list, &submission, &detections));
         review
     }
 }
@@ -835,12 +949,12 @@ pub fn prepare(
 ) -> Option<Prepared> {
     let Services { gh, packages } = services;
     let stem = submitted.file_stem()?.to_str()?;
-    let failed = |what: String| Prepared {
+    let failed = |check: Check| Prepared {
         review: AppReview {
             id: stem.to_string(),
             added: false,
             markdown: format!("### `{}`\n\n", plain(stem)),
-            checks: vec![Check::new(MANIFEST, Outcome::Fail, plain(&what))],
+            checks: vec![check],
             notes: String::new(),
             target: None,
             maker: None,
@@ -848,12 +962,13 @@ pub fn prepare(
         },
         unscanned: None,
     };
+    let unreadable = |what: String| failed(Check::new(MANIFEST, Outcome::Fail, plain(&what)));
     let manifest = match std::fs::read_to_string(submitted).map_err(|e| e.to_string()) {
         Ok(text) => match Manifest::parse(&text, stem) {
             Ok(m) => m,
-            Err(e) => return Some(failed(format!("The manifest does not parse: {e}"))),
+            Err(e) => return Some(unreadable(format!("The manifest does not parse: {e}"))),
         },
-        Err(e) => return Some(failed(e)),
+        Err(e) => return Some(unreadable(e)),
     };
     let base = std::fs::read_to_string(dir.join("apps").join(format!("{stem}.toml")))
         .ok()
@@ -864,8 +979,8 @@ pub fn prepare(
     let title = format!("### `{}`\n\n", plain(&manifest.name));
     let resolved = match enrich(manifest, languages, policy) {
         Ok(Some(r)) => r,
-        Ok(None) => return Some(failed("Every recent release is blocked.".into())),
-        Err(e) => return Some(failed(e)),
+        Ok(None) => return Some(unreadable("Every recent release is blocked.".into())),
+        Err(e) => return Some(unreadable(e)),
     };
     let app = &resolved.app;
     let mut md = title;
@@ -886,9 +1001,12 @@ pub fn prepare(
             })
             .map(|c| c.to_ascii_lowercase())
     });
-    let files = with_hashes(files(&app.manifest, &app.meta.assets), &mut |url| {
-        virustotal::download(url).map_err(|e| e.to_string())
-    });
+    let ToCheck { files, fits } = to_check(app, resolved.release.as_ref());
+    let unfit = (!fits).then(|| Check::new(MANIFEST, Outcome::Fail, nothing_fits(app, &files, &resolved.warn)));
+    if let Some(check) = unfit.clone().filter(|_| files.is_empty()) {
+        return Some(failed(check));
+    }
+    let files = with_hashes(files, &mut |url| virustotal::download(url).map_err(|e| e.to_string()));
     let provenance = provenance(&files, owner, repo, tag, gh);
     let built = commit
         .as_deref()
@@ -929,8 +1047,7 @@ pub fn prepare(
     }
     md.push_str("```\n\n</details>\n\n");
 
-    let mut checks = vec![provenance];
-    checks.extend(built);
+    let mut checks: Vec<Check> = unfit.into_iter().chain([provenance]).chain(built).collect();
     if app.new_project() || young {
         checks.push(publisher(owner, repo, now, gh));
     }
@@ -1010,9 +1127,13 @@ impl VirusTotal {
     }
 
     pub fn for_a_review() -> Option<VirusTotal> {
+        VirusTotal::with_limits(REVIEW_REQUESTS, REVIEW_TIME)
+    }
+
+    pub fn with_limits(requests: u32, time: Duration) -> Option<VirusTotal> {
         VirusTotal::from_env().map(|vt| VirusTotal {
-            requests_left: Some(REVIEW_REQUESTS),
-            until: Some(Instant::now() + REVIEW_TIME),
+            requests_left: Some(requests),
+            until: Some(Instant::now() + time),
             ..vt
         })
     }
@@ -1237,6 +1358,59 @@ pub(super) mod tests {
         );
         let (none, _) = run(flagged(false, &[]));
         assert_eq!(none.detail, "0 of 60 engines flag any of its 1 files.");
+    }
+
+    #[test]
+    fn a_guess_by_defender_passes_only_when_the_build_is_confirmed_and_the_page_says_it() {
+        let run = |name: &str, commit: Outcome, provenance: Outcome, says: Option<Vec<Point>>, entries: &[Flagged]| {
+            let mut review = test_support::review("tool");
+            review.good_to_know = says;
+            review.checks = vec![
+                Check::new(PROVENANCE, provenance, "x"),
+                Check::new(source_commit::SOURCE_COMMIT, commit, "x"),
+            ];
+            let mut vt = FakeVt {
+                answers: vec![Lookup::Done(Scan {
+                    flagged_by: [("Microsoft Defender".to_string(), name.to_string())].into(),
+                    ..scan(true)
+                })],
+                ..FakeVt::default()
+            };
+            let prepared = Prepared {
+                review,
+                unscanned: Some(Unscanned {
+                    app: test_support::app("v1.0.0", Some(1), Some(2), &[]),
+                    files: vec![file(Some(SHA))],
+                    needed: true,
+                }),
+            };
+            let done = scan_all(vec![prepared], Some(&mut vt), entries, 0, PullRequest::default());
+            (done[0].checks[2].clone(), done[0].notes.clone())
+        };
+        let guess = "Trojan:Win32/Wacatac.B!ml";
+        let pass = Outcome::Pass;
+        let (check, table) = run(guess, pass, pass, None, &[]);
+        assert_eq!(check.outcome, Outcome::Noted, "{}", check.detail);
+        assert!(check.detail.contains("machine learning guessed"), "{}", check.detail);
+        assert!(!check.detail.contains("maintainer"), "{}", check.detail);
+        assert_eq!(check.points, Some(vec![Point::DefenderWarning]));
+        assert_eq!(check.to_report, ["`tool.zip` (`Trojan:Win32/Wacatac.B!ml`)"]);
+        assert!(table.contains("⚠️ Only Microsoft Defender flags it"), "{table}");
+        let says = Some(vec![Point::DefenderWarning]);
+        assert_eq!(run(guess, pass, pass, says, &[]).0.outcome, Outcome::Noted);
+        for (name, commit, provenance, says, why) in [
+            ("Trojan:Win32/Wacatac.B", pass, pass, None, "One engine alone"),
+            (guess, Outcome::Human, pass, None, "does not confirm"),
+            (guess, Outcome::Unproven, pass, None, "does not confirm"),
+            (guess, pass, Outcome::Unproven, None, "does not confirm"),
+            (guess, pass, pass, Some(Vec::new()), "leaves out `defender-warning`"),
+        ] {
+            let (check, _) = run(name, commit, provenance, says, &[]);
+            assert_eq!(check.outcome, Outcome::Human, "{why}");
+            assert!(check.detail.contains(why), "{}", check.detail);
+            assert!(check.detail.ends_with("so a maintainer decides."), "{}", check.detail);
+            assert_eq!(check.points, Some(vec![Point::DefenderWarning]));
+        }
     }
 
     #[test]
@@ -1592,6 +1766,70 @@ pub(super) mod tests {
             "tool",
         )
         .unwrap()
+    }
+
+    fn renamed(entry: &str, in_release: &[&str]) -> (App, github::Release) {
+        let mut app = test_support::app("v1.3.1", Some(1), Some(2), &[]);
+        let text = format!(
+            "name = \"tool\"\nrepository = \"https://github.com/a/tool\"\nalternatives_to = [\"grep\"]\ncategory = \"terminal\"\n{entry}"
+        );
+        app.manifest = Manifest::parse(&text, "tool").unwrap();
+        let mut release = test_support::release("v1.3.1", test_support::NEW);
+        let one = release.assets.remove(0);
+        release.assets = in_release
+            .iter()
+            .map(|name| github::ReleaseAsset {
+                name: name.to_string(),
+                ..one.clone()
+            })
+            .collect();
+        app.meta.assets = release.assets();
+        (app, release)
+    }
+
+    const OLD_NAME: &str = "[install.windows]\ntype = \"exe\"\nasset_pattern = \"Old_*_x64-setup.exe\"\n";
+
+    #[test]
+    fn an_app_whose_entry_fits_no_file_has_its_release_scanned_and_does_not_pass() {
+        let (app, release) = renamed(OLD_NAME, &["New_1.3.1_x64-setup.exe", "SHA256SUMS.txt"]);
+        let found = to_check(&app, Some(&release));
+        let names: Vec<&str> = found.files.iter().map(|f| f.name.as_str()).collect();
+        assert!(!found.fits);
+        assert_eq!(names, ["New_1.3.1_x64-setup.exe"]);
+
+        let moved = ["the repository is now https://github.com/a/new; update `repository` in the manifest".to_string()];
+        let text = nothing_fits(&app, &found.files, &moved);
+        for part in [
+            "Release `v1.3.1`",
+            "`New_1.3.1_x64-setup.exe`",
+            "`Old_*_x64-setup.exe`",
+            "github.com/a/new",
+        ] {
+            assert!(text.contains(part), "{text}");
+        }
+
+        let (app, release) = renamed(OLD_NAME, &["SHA256SUMS.txt"]);
+        let found = to_check(&app, Some(&release));
+        assert!(!found.fits && found.files.is_empty());
+        assert!(nothing_fits(&app, &[], &[]).contains("no file Rustyard can install"));
+    }
+
+    #[test]
+    fn a_fitting_file_or_a_package_is_enough_to_install() {
+        let (app, release) = renamed(OLD_NAME, &["Old_1.3.1_x64-setup.exe", "extra.exe"]);
+        let found = to_check(&app, Some(&release));
+        assert!(found.fits);
+        assert_eq!(found.files.len(), 1);
+
+        for entry in [
+            "[packages]\ncargo = \"tool\"\n",
+            "[install.windows]\ntype = \"winget\"\npackage = \"A.Tool\"\n",
+            "kind = \"library\"\n",
+        ] {
+            let (app, release) = renamed(entry, &["notes.txt"]);
+            let found = to_check(&app, Some(&release));
+            assert!(found.fits && found.files.is_empty(), "{entry}");
+        }
     }
 
     #[test]

@@ -1,0 +1,19 @@
+name = "Palisades"
+repository = "https://github.com/Walkoud/Palisades"
+description = "Windows desktop customization suite written in Rust: shortcut containers and edge curtains, Android-style folder portals, desktop gadgets, a taskbar Now Playing bar, a Dynamic Island, procedural Ambient scenes, macros and themes."
+category = "system"
+icon = "https://raw.githubusercontent.com/Walkoud/Palisades/main/assets/logo.png"
+gui = true
+binaries = ["palisades"]
+keywords = ["desktop", "desktop customization", "widgets", "shortcuts", "taskbar", "now playing", "ambient", "macros", "windows"]
+good_to_know = ["updates-itself", "goes-online", "reads-other-apps"]
+alternatives_to = [
+  { name = "rainmeter", relation = "partial", notes = "Includes desktop gadgets (clock, system monitor, Now Playing, radio, football, post-it), shortcut containers, a taskbar Now Playing bar and procedural Ambient scenes. Missing: Rainmeter skins, .rmskin packages and its plugin ecosystem. Keep Rainmeter if you use those.", compared_on = "windows", checked = "2026-12-28" },
+  { name = "wallpaper-engine", relation = "partial", notes = "Covers procedural animated backgrounds (rain, storm, fog, aurora, snow, stars, embers) and custom scenes. Missing: user video, web or Steam Workshop wallpapers and the scene editor. Keep Wallpaper Engine for those.", compared_on = "windows", checked = "2026-12-28" },
+  { name = "lively-wallpaper", relation = "partial", notes = "Covers procedural animated backgrounds (rain, storm, fog, aurora, snow, stars, embers) and custom scenes. Missing: user video, web or GIF wallpapers and Lively's gallery. Keep Lively Wallpaper for those.", compared_on = "windows", checked = "2026-12-28" },
+]
+
+[install.windows]
+type = "zip"
+asset_pattern = "palisades-rust-portable.zip"
+arches = ["x86_64"]

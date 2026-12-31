@@ -1,0 +1,27 @@
+name = "LaterScreen"
+repository = "https://github.com/crazykun/LaterScreen"
+description = "跨平台截图标注工具：截图、标注、取色、二维码、OCR、GIF/MP4 录屏、贴图与滚动截图"
+alternatives_to = [
+  { name = "flameshot", relation = "partial",
+    notes = "覆盖截图、标注、取色、贴图、OCR 与 GIF/MP4 录屏，并支持 Windows 与 macOS；Linux 发行版集成和上传方式与 Flameshot 不同。",
+    compared_on = "macos", checked = "2026-12-31" },
+  { name = "snipping-tool", relation = "partial",
+    notes = "覆盖 Windows 截图与标注，并增加滚动截图、贴图、OCR 与录屏；系统级共享与触控笔集成仍以 Snipping Tool 为准。",
+    compared_on = "windows", checked = "2026-12-31" },
+]
+category = "productivity"
+gui = true
+good_to_know = ["starts-with-computer", "reads-other-apps"]
+keywords = ["screenshot", "annotation", "ocr", "color picker", "screen recorder", "scrolling capture"]
+
+[install.windows]
+type = "zip"
+asset_pattern = "lscreen-v*-x86_64-pc-windows-msvc.zip"
+
+[install.macos]
+type = "tar.gz"
+asset_pattern = "lscreen-v*-apple-darwin.tar.gz"
+
+[install.linux]
+type = "tar.gz"
+asset_pattern = "lscreen-v*-unknown-linux-gnu.tar.gz"

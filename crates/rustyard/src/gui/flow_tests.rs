@@ -1,3 +1,5 @@
+pub(super) mod preview;
+
 use super::*;
 use rustyard_core::assets::Format;
 use rustyard_core::install::Check;
@@ -22,8 +24,53 @@ fn opened(name: &str) -> (Home, Rustyard) {
     (Home(dir), app)
 }
 
+#[cfg(windows)]
+#[test]
+fn the_native_frame_leaves_the_top_row_of_window_buttons_clickable() {
+    use chrome::Op;
+    use iced::advanced::{Layout, Shell, clipboard, layout, widget::Tree};
+    use iced::mouse::{Button, Cursor, Event::*};
+
+    let (_home, mut app) = opened("native-frame");
+    let renderer = visual::software_renderer();
+    let size = chrome::MIN_SIZE;
+    for installed in [false, true] {
+        let _ = app.update(Message::NativeFrame(installed));
+        let mut view = app.view();
+        let mut tree = Tree::new(&view);
+        let node = view
+            .as_widget_mut()
+            .layout(&mut tree, &renderer, &layout::Limits::new(iced::Size::ZERO, size));
+        let mut click = |from_right| {
+            let cursor = Cursor::Available(iced::Point::new(size.width - from_right, 0.0));
+            let mut messages = vec![];
+            for event in [ButtonPressed(Button::Left), ButtonReleased(Button::Left)] {
+                view.as_widget_mut().update(
+                    &mut tree,
+                    &iced::Event::Mouse(event),
+                    Layout::new(&node),
+                    cursor,
+                    &renderer,
+                    &mut clipboard::Null,
+                    &mut Shell::new(&mut messages),
+                    &iced::Rectangle::with_size(size),
+                );
+            }
+            messages
+        };
+        if installed {
+            assert!(matches!(click(115.0)[..], [Message::Window(Op::Minimize)]));
+            assert!(matches!(click(69.0)[..], [Message::Window(Op::Maximize)]));
+            assert!(matches!(click(1.0)[..], [Message::Window(Op::Close)]));
+        } else {
+            assert!(matches!(click(1.0)[..], [Message::Window(Op::Resize(_))]));
+        }
+    }
+}
+
 fn found(program: &str, id: &str, rel: Relation, note: Option<&str>) -> Found {
     Found {
+        incumbent_id: program.into(),
         incumbent: program.into(),
         path: format!("/usr/bin/{program}"),
         commands: vec![program.into()],
@@ -63,6 +110,7 @@ fn plan(id: &str, format: Format) -> Plan {
 
 fn asked(app: &Rustyard) -> Option<&str> {
     match app.dialog.as_ref()? {
+        Dialog::Shortcuts => None,
         Dialog::Install { plans, .. } => Some(&plans[0].id),
         Dialog::Replace { choices, .. } => Some(&choices.rows[0].id),
         Dialog::Uninstall(r) => Some(&r.id),
@@ -96,11 +144,25 @@ fn receipt(id: &str, replaces: &[(&str, NameMode)]) -> Receipt {
 }
 
 fn escape(repeat: bool) -> iced::keyboard::Event {
+    use iced::keyboard::key::{Code, Named};
+    key_press(Named::Escape, Code::Escape, repeat)
+}
+
+fn f1(repeat: bool) -> iced::keyboard::Event {
+    use iced::keyboard::key::{Code, Named};
+    key_press(Named::F1, Code::F1, repeat)
+}
+
+fn key_press(
+    named: iced::keyboard::key::Named,
+    code: iced::keyboard::key::Code,
+    repeat: bool,
+) -> iced::keyboard::Event {
     use iced::keyboard::{Event, Key, Location, Modifiers, key};
     Event::KeyPressed {
-        key: Key::Named(key::Named::Escape),
-        modified_key: Key::Named(key::Named::Escape),
-        physical_key: key::Physical::Code(key::Code::Escape),
+        key: Key::Named(named),
+        modified_key: Key::Named(named),
+        physical_key: key::Physical::Code(code),
         location: Location::Standard,
         modifiers: Modifiers::empty(),
         text: None,
@@ -111,6 +173,51 @@ fn escape(repeat: bool) -> iced::keyboard::Event {
 fn press_escape(app: &mut Rustyard) {
     let message = shortcut(escape(false)).expect("Escape does something");
     let _ = app.update(message);
+}
+
+#[test]
+fn hiding_a_program_survives_rescans_and_restarts_until_restored() {
+    let (_home, mut app) = opened("hidden-programs");
+    let id = ids(&app, 1).remove(0);
+    let scan = || Message::Scanned(vec![found("grep", &id, Relation::Direct, None)]);
+    let _ = app.update(scan());
+    let _ = app.update(Message::Pick(id.clone(), true));
+    let _ = app.update(Message::HideProgram("grep".into()));
+    assert!(app.picked_ids().is_empty());
+    assert!(app.suggested().is_empty());
+    let _ = app.oxidize_view();
+    let _ = app.update(scan());
+    assert!(app.swap_rows().is_empty());
+
+    let mut restarted = Rustyard::boot_in(app.paths.clone()).0;
+    let mut renamed = found("grep", &id, Relation::Direct, None);
+    renamed.incumbent = "GNU grep".into();
+    renamed.path = "/opt/bin/grep".into();
+    let _ = restarted.update(Message::Scanned(vec![renamed]));
+    assert!(restarted.suggested().is_empty());
+    let _ = restarted.update(Message::ShowHiddenPrograms);
+    assert_eq!(restarted.swap_rows()[0].0, "GNU grep");
+    assert!(restarted.picked_ids().is_empty());
+    assert!(Config::load(&restarted.paths).hidden_programs.is_empty());
+}
+
+#[test]
+fn a_shared_alternative_only_replaces_visible_programs() {
+    let (_home, mut app) = opened("hidden-shared");
+    let id = ids(&app, 1).remove(0);
+    let _ = app.update(Message::Scanned(vec![
+        found("grep", &id, Relation::Direct, None),
+        found("find", &id, Relation::Partial, Some("Only files.")),
+    ]));
+    let _ = app.update(Message::Pick(id.clone(), true));
+    let _ = app.update(Message::HideProgram("grep".into()));
+    assert_eq!(app.picked_ids(), [id.as_str()]);
+    assert_eq!(app.old_names(&id), ["find"]);
+    assert_eq!(app.standing(&id), (Relation::Partial, Some("Only files.".into())));
+    assert_eq!(app.swap_rows()[0].0, "find");
+    let _ = app.update(Message::HideProgram("find".into()));
+    let _ = app.update(Message::ShowHiddenPrograms);
+    assert!(app.picked_ids().is_empty());
 }
 
 #[test]
@@ -154,6 +261,95 @@ fn a_plain_direct_replacement_stays_one_click() {
     ));
     assert!(app.dialog.is_none());
     assert_eq!(app.busy.get(&id), Some(&"Installing…"));
+}
+
+#[test]
+fn pack_selection_rechecks_availability_before_review() {
+    let (_home, mut app) = opened("pack-selection");
+    let _ = app.update(Message::ShowPack(0));
+    assert_eq!(app.picked_tools(), ["ripgrep", "bat", "fd"]);
+    let _ = app.update(Message::PickTool("bat".into(), false));
+    let _ = app.update(Message::PickTool("uv".into(), true));
+    assert_eq!(app.picked_tools(), ["ripgrep", "fd"]);
+    app.receipts.push(receipt("ripgrep", &[]));
+    assert_eq!(app.picked_tools(), ["fd"]);
+    let _ = app.update(Message::Present(vec![present("fd")]));
+    assert!(app.picked_tools().is_empty());
+    let _ = app.update(Message::PickTool("bat".into(), true));
+    assert_eq!(app.picked_tools(), ["bat"]);
+    app.plans.insert("bat".into(), Err("unavailable".into()));
+    assert!(app.picked_tools().is_empty());
+    let _ = app.update(Message::ShowPack(0));
+    assert!(app.pack.is_none());
+    let _ = app.update(Message::ShowPack(usize::MAX));
+    assert!(app.picked_tools().is_empty());
+}
+
+#[test]
+fn pack_plans_always_require_review_and_preserve_existing_commands() {
+    let (_home, mut app) = opened("pack-review");
+    app.receipts.push(receipt("bat", &[]));
+    let _ = app.update(Message::PlansReady(
+        Vec::new(),
+        vec![Ok(plan("bat", Format::Zip)), Ok(plan("ripgrep", Format::Zip))],
+        Intent::Pack,
+        None,
+    ));
+    assert_eq!(asked(&app), Some("ripgrep"));
+    assert!(matches!(
+        app.dialog.as_ref(),
+        Some(Dialog::Install { plans, choices: None, intent: Intent::Pack, .. }) if plans.len() == 1
+    ));
+    assert_eq!(app.runs, 0);
+    let _ = app.update(Message::Cancel);
+    assert!(app.dialog.is_none());
+    assert_eq!(app.runs, 0);
+}
+
+#[test]
+fn pack_review_remembers_a_copy_found_while_planning_until_the_next_scan() {
+    let (_home, mut app) = opened("pack-found");
+    let _ = app.update(Message::ShowPack(0));
+    let bat = app.index.app("bat").unwrap();
+    let adopt = install::adopt(bat, &present("bat"), &[]).unwrap();
+    assert_eq!(app.pack_status(bat), packs::Status::Available);
+    let _ = app.update(Message::PlansReady(
+        vec!["bat".into()],
+        vec![Ok(adopt)],
+        Intent::Pack,
+        None,
+    ));
+    assert!(app.dialog.is_none());
+    assert_eq!(app.runs, 0);
+    assert_eq!(app.pack_status(app.index.app("bat").unwrap()), packs::Status::Installed);
+    assert_eq!(app.picked_tools(), ["ripgrep", "fd"]);
+    let _ = app.update(Message::Present(Vec::new()));
+    assert_eq!(app.picked_tools(), ["ripgrep", "bat", "fd"]);
+}
+
+#[test]
+fn confirming_a_pack_skips_newly_discovered_installed_and_pulled_tools() {
+    let (_home, mut app) = opened("pack-confirm");
+    let ids = ["ripgrep", "bat", "fd"].map(str::to_string).to_vec();
+    let plans = ids.iter().map(|id| Ok(plan(id, Format::Zip))).collect();
+    let _ = app.update(Message::PlansReady(ids, plans, Intent::Pack, None));
+    assert!(matches!(&app.dialog, Some(Dialog::Install { plans, .. }) if plans.len() == 3));
+    let _ = app.update(Message::Present(vec![present("ripgrep")]));
+    app.receipts.push(receipt("bat", &[]));
+    Arc::make_mut(&mut app.index)
+        .blocked
+        .push(rustyard_core::policy::Block {
+            app: "fd".into(),
+            versions: vec!["1".into()],
+            sha256: Vec::new(),
+            reason: "pulled".into(),
+            date: "2026-01-01".into(),
+        });
+    let _ = app.update(Message::Confirm);
+    assert!(app.dialog.is_none());
+    assert_eq!(app.runs, 0);
+    assert!(app.busy.is_empty());
+    assert_eq!(app.notice.as_ref().unwrap().0, app.t().pack_nothing_to_install());
 }
 
 #[test]
@@ -211,6 +407,295 @@ fn a_new_index_looks_for_replaceable_programs_again() {
     assert_eq!(with, without + 2, "a new scan and a cleanup of the logos");
 }
 
+fn my_apps_view(app: &Rustyard) -> (usize, BTreeSet<String>) {
+    use iced::advanced::{Layout, layout, widget::Tree};
+    let renderer = visual::software_renderer();
+    let mut view = app.installed();
+    let mut tree = Tree::new(&view);
+    let widget = view.as_widget_mut();
+    let limits = layout::Limits::new(iced::Size::ZERO, chrome::MIN_SIZE);
+    let node = widget.layout(&mut tree, &renderer, &limits);
+    let mut geometry = visual::Geometry::from_tree(&tree, chrome::MIN_SIZE);
+    widget.operate(&mut tree, Layout::new(&node), &renderer, &mut geometry);
+    let frame = geometry.json();
+    let labels = frame["texts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["text"].as_str().unwrap().to_owned());
+    (frame["inputs"].as_array().unwrap().len(), labels.collect())
+}
+
+fn my_apps_height(app: &Rustyard) -> f32 {
+    use iced::advanced::{layout, widget::Tree};
+    let mut view = app.installed();
+    let mut tree = Tree::new(&view);
+    let limits = layout::Limits::new(iced::Size::ZERO, iced::Size::new(app.page_width(), f32::INFINITY));
+    view.as_widget_mut()
+        .layout(&mut tree, &visual::software_renderer(), &limits)
+        .size()
+        .height
+}
+
+#[test]
+fn a_long_install_method_wraps_before_the_row_buttons() {
+    let (_home, mut app) = opened("long-install-method");
+    let mut row = receipt("ripgrep", &[]);
+    row.method = Method::Assisted {
+        format: Format::Installer,
+    };
+    app.receipts = vec![row];
+    app.width = 1440.0;
+    let one_line = my_apps_height(&app);
+    app.width = 1060.0;
+    assert!(my_apps_height(&app) > one_line);
+}
+
+#[test]
+fn path_check_reports_both_copies_and_can_be_repeated() {
+    let (_home, mut app) = opened("path-copies");
+    let t = app.t();
+    let mut rg = receipt("ripgrep", &[]);
+    let managed = app.paths.bin.join("rg");
+    let first = app.paths.data.join("other").join("rg");
+    rg.executables.push(managed.clone());
+    app.receipts.push(rg);
+    let at = Instant::now();
+    app.path_check = library::PathCheck::Checking(at);
+    let _ = app.update(Message::PathChecked(
+        at,
+        Ok(pathenv::PathReport {
+            checked: 1,
+            conflicts: vec![pathenv::ShadowedCommand {
+                command: "rg".into(),
+                first: first.clone(),
+                managed: managed.clone(),
+            }],
+        }),
+    ));
+    let (_, labels) = my_apps_view(&app);
+    assert!(labels.contains(&t.library_path_first(first.display())));
+    assert!(labels.contains(&t.library_path_managed(managed.display())));
+    assert!(labels.contains(t.library_check_again()));
+    assert!(labels.contains(t.library_path_shell()));
+    assert!(!labels.contains(t.library_path_clear()));
+
+    assert_eq!(app.update(Message::CheckPath).units(), 1);
+    assert_eq!(app.update(Message::CheckPath).units(), 0);
+    let library::PathCheck::Checking(again) = app.path_check else {
+        panic!()
+    };
+    let _ = app.update(Message::PathChecked(
+        again,
+        Ok(pathenv::PathReport {
+            checked: 1,
+            conflicts: Vec::new(),
+        }),
+    ));
+    let (_, labels) = my_apps_view(&app);
+    assert!(labels.contains(t.library_path_clear()));
+    assert!(!labels.contains(t.library_path_empty()));
+    assert!(!labels.contains(&t.library_path_present(app.paths.bin.display())));
+    assert!(!labels.contains(&t.library_path_first(first.display())));
+}
+
+#[test]
+fn path_check_distinguishes_no_available_commands_from_no_conflicts() {
+    let (_home, mut app) = opened("path-empty");
+    let mut rg = receipt("ripgrep", &[]);
+    rg.executables.push(app.paths.bin.join("rg"));
+    app.receipts.push(rg);
+    let t = app.t();
+    let at = Instant::now();
+    app.path_check = library::PathCheck::Checking(at);
+    let _ = app.update(Message::PathChecked(at, Ok(pathenv::PathReport::default())));
+    let (_, labels) = my_apps_view(&app);
+    assert!(labels.contains(t.library_path_empty()));
+    assert!(labels.contains(t.library_check_again()));
+    assert!(!labels.contains(t.library_path_clear()));
+    assert!(!labels.contains(t.library_path_shell()));
+}
+
+#[test]
+fn an_installer_that_kept_the_old_executables_can_still_add_their_directory_to_path() {
+    let (_home, mut app) = opened("path-assisted");
+    let mut rg = receipt("ripgrep", &[]);
+    rg.method = Method::Assisted { format: Format::Msi };
+    rg.executables.push(app.paths.bin.join("rg"));
+    app.receipts.push(rg);
+    let t = app.t();
+    let (_, labels) = my_apps_view(&app);
+    assert!(labels.contains(t.common_add_to_path()));
+    assert!(labels.contains(&t.library_path_missing(app.paths.bin.display())));
+    assert!(!labels.contains(t.library_check_path()));
+}
+
+#[test]
+fn an_incomplete_or_outdated_path_check_never_says_the_commands_are_clear() {
+    let (_home, mut app) = opened("path-error");
+    let mut rg = receipt("ripgrep", &[]);
+    rg.executables.push(app.paths.bin.join("rg"));
+    app.receipts.push(rg);
+    let t = app.t();
+    let at = Instant::now();
+    app.path_check = library::PathCheck::Checking(at);
+    let _ = app.update(Message::PathChecked(at, Err("unreadable receipt".into())));
+    let (_, labels) = my_apps_view(&app);
+    assert!(labels.contains(&t.library_path_error("unreadable receipt")));
+    assert!(!labels.contains(t.library_path_clear()));
+    let _ = app.update(Message::CheckPath);
+    let library::PathCheck::Checking(started) = app.path_check else {
+        panic!()
+    };
+    app.refresh_updates();
+    let _ = app.update(Message::PathChecked(started, Ok(pathenv::PathReport::default())));
+    assert!(matches!(app.path_check, library::PathCheck::Idle));
+
+    let _ = app.update(Message::CheckPath);
+    let library::PathCheck::Checking(started) = app.path_check else {
+        panic!()
+    };
+    let _ = app.update(Message::Renamed("ripgrep".into(), Ok(String::new())));
+    let _ = app.update(Message::PathChecked(started, Ok(pathenv::PathReport::default())));
+    assert!(matches!(app.path_check, library::PathCheck::Idle));
+}
+
+fn present(id: &str) -> oxidize::Present {
+    oxidize::Present {
+        id: id.into(),
+        manager: Manager::Cargo,
+        package: id.into(),
+    }
+}
+
+fn suggested_tools(app: &Rustyard) -> Vec<&str> {
+    app.missing_tools().into_iter().map(|s| s.app.id()).collect()
+}
+
+#[test]
+fn suggestions_need_a_partial_pack_and_never_repeat_an_installed_tool() {
+    let (_home, mut app) = opened("suggest-tools");
+    assert!(app.pack_suggestions().is_none());
+    app.receipts.push(receipt("ripgrep", &[]));
+    assert_eq!(suggested_tools(&app), ["bat", "fd"]);
+    let _ = app.update(Message::Present(vec![present("bat")]));
+    assert_eq!(suggested_tools(&app), ["fd"]);
+    assert!(app.pack_suggestions().is_some());
+    app.plans.insert("fd".into(), Err("no suitable release".into()));
+    assert!(app.pack_suggestions().is_none());
+    app.plans.clear();
+    app.receipts.push(receipt("fd", &[]));
+    assert!(app.pack_suggestions().is_none());
+}
+
+#[test]
+fn suggestions_favor_more_shared_tools_and_can_be_hidden_for_the_session() {
+    let (_home, mut app) = opened("rank-tools");
+    app.receipts = ["ripgrep", "difftastic", "uv", "ruff"]
+        .map(|id| receipt(id, &[]))
+        .into();
+    assert_eq!(suggested_tools(&app), ["pyrefly", "bat", "fd"]);
+    let _ = app.update(Message::HideSuggestions);
+    let _ = app.update(Message::Nav(Page::Apps));
+    let _ = app.update(Message::Nav(Page::Discover));
+    assert!(app.pack_suggestions().is_none());
+    assert_eq!(app.receipts.len(), 4);
+    assert!(app.dialog.is_none());
+    assert_eq!(app.runs, 0);
+}
+
+#[test]
+fn my_apps_measures_on_demand_and_discards_results_from_old_installations() {
+    use iced::futures::{StreamExt, executor::block_on};
+    use iced_runtime::{Action, task::into_stream};
+
+    let (_home, mut app) = opened("storage");
+    for (id, bytes) in [("bat", 8), ("ripgrep", 17)] {
+        let mut r = receipt(id, &[]);
+        let dir = app.paths.apps.join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(id), vec![0; bytes]).unwrap();
+        r.files.push(dir);
+        receipts::save(&app.paths, &r).unwrap();
+        app.receipts.push(r);
+    }
+    let t = app.t();
+    assert!(my_apps_view(&app).1.contains(t.library_storage_check()));
+    let mut scan = into_stream(app.update(Message::MeasureStorage)).unwrap();
+    assert!(into_stream(app.update(Message::MeasureStorage)).is_none());
+    assert!(my_apps_view(&app).1.contains(t.library_storage_working()));
+    let Some(Action::Output(done)) = block_on(scan.next()) else {
+        panic!("missing measurement");
+    };
+    let _ = app.update(done.clone());
+    let labels = my_apps_view(&app).1;
+    assert!(labels.contains(&t.library_storage_total(t.library_storage_bytes(25))));
+    assert!(labels.contains(&t.library_storage_bytes(8)));
+    assert_eq!(app.installed_shown()[0].id, "bat");
+    let _ = app.update(Message::LargestFirst(true));
+    assert_eq!(app.installed_shown()[0].id, "ripgrep");
+    let _ = app.update(Message::FilterInstalled("bat".into()));
+    assert_eq!(app.installed_shown().len(), 1);
+    assert_eq!(app.installed_shown()[0].id, "bat");
+    let _ = app.update(Message::Renamed("bat".into(), Ok(String::new())));
+    assert!(my_apps_view(&app).1.contains(t.library_storage_check()));
+    let pending = app.storage.start().unwrap();
+    let _ = app.update(done);
+    assert!(my_apps_view(&app).1.contains(t.library_storage_working()));
+    let _ = app.update(Message::StorageMeasured(pending, install::storage::Sizes::default()));
+    assert!(my_apps_view(&app).1.contains(t.library_storage_unknown()));
+}
+
+#[test]
+fn my_apps_keeps_the_filter_editable_after_uninstalling_the_match() {
+    let (_home, mut app) = opened("filter-uninstall");
+    app.receipts = vec![receipt("ripgrep", &[]), receipt("bat", &[])];
+    receipts::save(&app.paths, &app.receipts[1]).unwrap();
+    let _ = app.update(Message::FilterInstalled("rip".into()));
+    assert_eq!(my_apps_view(&app).0, 1);
+    let _ = app.update(Message::Uninstalled("ripgrep".into(), Ok(String::new())));
+    let (inputs, labels) = my_apps_view(&app);
+    assert_eq!(inputs, 1);
+    assert!(labels.contains(&app.t().library_no_match("rip")));
+    let _ = app.update(Message::FilterInstalled(String::new()));
+    let (inputs, labels) = my_apps_view(&app);
+    assert_eq!(inputs, 0);
+    assert!(labels.contains("bat"));
+}
+
+#[test]
+fn my_apps_includes_matches_found_on_this_computer() {
+    let (_home, mut app) = opened("filter-here");
+    app.receipts = vec![receipt("bat", &[])];
+    let _ = app.update(Message::Present(vec![present("bat")]));
+    assert_eq!(my_apps_view(&app).0, 0);
+    let _ = app.update(Message::Present(vec![present("ripgrep")]));
+    assert_eq!(my_apps_view(&app).0, 1);
+    let _ = app.update(Message::FilterInstalled("RIP".into()));
+    let (inputs, labels) = my_apps_view(&app);
+    assert!(labels.contains(app.t().library_also_here()));
+    assert!(labels.contains(&app.index.app("ripgrep").unwrap().manifest.name));
+    assert!(!labels.contains("bat"));
+    assert!(!labels.contains(&app.t().library_no_match("RIP")));
+    assert_eq!(inputs, 1);
+}
+
+#[test]
+fn my_apps_can_filter_apps_found_here_without_receipts() {
+    let (_home, mut app) = opened("filter-present");
+    let _ = app.update(Message::Present(vec![present("bat"), present("ripgrep")]));
+    assert_eq!(my_apps_view(&app).0, 1);
+    let _ = app.update(Message::FilterInstalled("missing".into()));
+    let (inputs, labels) = my_apps_view(&app);
+    assert_eq!(inputs, 1);
+    assert!(labels.contains(&app.t().library_no_match("missing")));
+    assert!(!labels.contains(app.t().library_empty_title()));
+    let _ = app.update(Message::UsePackageManagers(false));
+    let (inputs, labels) = my_apps_view(&app);
+    assert_eq!(inputs, 1);
+    assert!(labels.contains(app.t().library_empty_title()));
+}
+
 #[test]
 fn an_app_found_here_can_be_managed_until_it_has_a_receipt() {
     let (_home, mut app) = opened("present");
@@ -231,6 +716,7 @@ fn an_app_found_here_can_be_managed_until_it_has_a_receipt() {
         update: false,
         installs: vec![(id.clone(), Ok(receipt(&id, &[])))],
         notes: Vec::new(),
+        still_open: Vec::new(),
     });
     assert!(app.star_offer.is_none(), "Rustyard did not install it");
     assert!(app.notice.as_ref().unwrap().0.starts_with("Rustyard now manages"));
@@ -302,6 +788,57 @@ fn escape_closes_what_is_on_top() {
 }
 
 #[test]
+fn keyboard_shortcuts_follow_the_page_without_dismissing_it() {
+    let (_home, mut app) = opened("shortcuts-page");
+    let renderer = visual::software_renderer();
+    let labels = |app: &Rustyard| {
+        visual::lay_out(app.shortcuts(), iced::Size::new(532., 512.), &renderer)
+            .1
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect::<Vec<_>>()
+    };
+    let toggle = shortcut(f1(false)).unwrap();
+    assert!(shortcut(f1(true)).is_none());
+    let _ = app.update(Message::Query("grep".into()));
+    let _ = app.update(Message::ToggleFeatures);
+    let _ = app.update(Message::Open("ripgrep".into()));
+    let _ = app.update(toggle.clone());
+    assert!(matches!(app.dialog, Some(Dialog::Shortcuts)));
+    assert!(labels(&app).contains(&app.back_label()));
+    assert!(!labels(&app).contains(&app.t().shortcuts_close_filters().to_owned()));
+    assert_eq!(app.update(Message::FocusSearch).units(), 0);
+    let _ = app.update(Message::Back);
+    press_escape(&mut app);
+    assert!(app.dialog.is_none());
+    assert_eq!(app.detail.as_deref(), Some("ripgrep"));
+    press_escape(&mut app);
+    let _ = app.update(toggle.clone());
+    assert!(labels(&app).contains(&app.t().shortcuts_close_filters().to_owned()));
+    let _ = app.update(toggle);
+    assert!(app.dialog.is_none() && app.features_open);
+    assert_eq!(app.query, "grep");
+}
+
+#[test]
+fn keyboard_shortcuts_preserve_pending_confirmation_dialogs() {
+    let (_home, mut app) = opened("shortcuts-dialog");
+    let id = ids(&app, 1).remove(0);
+    app.receipts = vec![receipt(&id, &[])];
+    let _ = app.update(Message::ToggleShortcuts);
+    let _ = app.update(Message::AskUninstall(id.clone()));
+    assert!(matches!(app.dialog, Some(Dialog::Shortcuts)));
+    let _ = app.update(Message::Cancel);
+    assert_eq!(asked(&app), Some(id.as_str()));
+    let _ = app.update(Message::ToggleShortcuts);
+    assert_eq!(asked(&app), Some(id.as_str()));
+    let _ = app.update(Message::Cancel);
+    let _ = app.update(Message::Onboard(onboard::Act::Open));
+    let _ = app.update(Message::ToggleShortcuts);
+    assert!(app.dialog.is_none() && app.walk.is_some());
+}
+
+#[test]
 fn the_mouse_and_keyboard_go_back_unless_something_covers_the_page() {
     use iced::keyboard::{Event, Key, Location, Modifiers, key};
     use iced::mouse::{Button, Event::ButtonPressed};
@@ -361,6 +898,104 @@ fn the_walkthrough_can_be_left_while_apps_install() {
     press_escape(&mut app);
     assert!(app.walk.is_none());
     assert!(app.busy.contains_key("eza"));
+}
+
+#[test]
+fn pausing_auto_updates_for_an_hour_survives_restart_and_can_be_undone() {
+    let (_home, mut app) = opened("pause-auto");
+    let id = ids(&app, 1).remove(0);
+    app.config.registry_url = "http://offline.invalid/index.json".into();
+    app.managed = None;
+    app.exe = Some(app.paths.data.join("rustyard"));
+    Arc::make_mut(&mut app.index).rustyard = Some(self_update::Release {
+        version: "v999.0.0".into(),
+        assets: Vec::new(),
+    });
+    app.config.auto_update.insert(self_update::ID.into());
+    let start = rustyard_core::policy::now_secs();
+    let _ = app.update(Message::PauseAutoUpdates(true));
+    let until = app.config.auto_update_paused_until.unwrap();
+    assert!((start + 3600..=rustyard_core::policy::now_secs() + 3600).contains(&until));
+    assert_eq!(app.update(Message::AutoUpdate(id.clone(), true)).units(), 0);
+    assert!(app.own_release().is_some());
+    assert_eq!(app.own_update, OwnUpdate::Idle);
+
+    let mut restarted = Rustyard::boot_in(app.paths.clone()).0;
+    assert_eq!(restarted.config.auto_update_paused_until, Some(until));
+    assert_eq!(restarted.update(Message::AutoUpdateTimer).units(), 0);
+    assert!(restarted.config.auto_update_pause_left().is_some());
+    restarted.syncing = true;
+    restarted.auto_updated = true;
+    let _ = restarted.update(Message::PauseAutoUpdates(false));
+    assert!(!restarted.auto_updated);
+    let saved = Config::load(&app.paths);
+    assert_eq!(saved.auto_update_paused_until, None);
+    assert_eq!(saved.auto_update, BTreeSet::from([self_update::ID.into(), id]));
+}
+
+#[test]
+fn pausing_skips_automatic_plans_but_keeps_manual_and_running_updates() {
+    let (_home, mut app) = opened("pause-planning");
+    let id = ids(&app, 1).remove(0);
+    app.config.auto_update.insert(id.clone());
+    app.busy.insert(id.clone(), "Preparing…");
+    app.busy.insert("other".into(), "Updating…");
+    let _ = app.update(Message::PauseAutoUpdates(true));
+    let task = app.update(Message::AutoPlans(vec![id.clone()], vec![Ok(plan(&id, Format::Zip))]));
+    assert_eq!(task.units(), 0);
+    assert!(!app.busy.contains_key(&id));
+    assert_eq!(app.busy["other"], "Updating…");
+    assert_eq!(app.update(Message::Install(vec![id], Intent::Update)).units(), 1);
+}
+
+#[test]
+fn resuming_does_not_run_a_plan_for_an_app_turned_off_during_the_pause() {
+    let (_home, mut app) = opened("pause-choice");
+    let id = ids(&app, 1).remove(0);
+    app.config.auto_update.insert(id.clone());
+    app.busy.insert(id.clone(), "Preparing…");
+    let _ = app.update(Message::PauseAutoUpdates(true));
+    let _ = app.update(Message::AutoUpdate(id.clone(), false));
+    let _ = app.update(Message::PauseAutoUpdates(false));
+    let task = app.update(Message::AutoPlans(vec![id.clone()], vec![Ok(plan(&id, Format::Zip))]));
+    assert_eq!(task.units(), 0);
+    assert!(!app.busy.contains_key(&id));
+}
+
+#[test]
+fn the_pause_label_stays_stable_between_timer_ticks() {
+    let (_home, mut app) = opened("pause-label");
+    let _ = app.update(Message::PauseAutoUpdates(true));
+    let paused = app.t().settings_updates_paused(own::clock(Duration::from_secs(3600)));
+    assert_eq!(app.auto_update_control().0, paused);
+    app.config.auto_update_paused_until = Some(rustyard_core::policy::now_secs());
+    assert_eq!(app.auto_update_control().0, paused);
+    let _ = app.update(Message::AutoUpdateTimer);
+    assert_eq!(app.auto_update_control().0, app.t().settings_auto_updates());
+}
+
+#[test]
+fn once_the_pause_expires_an_unchanged_registry_can_start_updates_again() {
+    let (_home, mut app) = opened("pause-expires");
+    let id = ids(&app, 1).remove(0);
+    app.config.registry_url = "http://offline.invalid/index.json".into();
+    app.config.auto_update.insert(id.clone());
+    app.pending.push(install::Update {
+        id: id.clone(),
+        name: id.clone(),
+        installed: "1".into(),
+        latest: "2".into(),
+    });
+    let _ = app.update(Message::PauseAutoUpdates(true));
+    let _ = app.update(Message::Synced(Ok(None)));
+    assert!(!app.busy.contains_key(&id));
+    app.config.auto_update_paused_until = Some(rustyard_core::policy::now_secs());
+    assert_eq!(app.update(Message::AutoUpdateTimer).units(), 1);
+    assert!(app.syncing);
+    assert_eq!(app.config.auto_update_paused_until, None);
+    assert_eq!(app.update(Message::AutoUpdateTimer).units(), 0);
+    let _ = app.update(Message::Synced(Ok(None)));
+    assert_eq!(app.busy[&id], "Preparing…");
 }
 
 #[test]
@@ -455,15 +1090,182 @@ fn managing_a_copy_stops_when_its_manager_gives_no_answer() {
         package: id.clone(),
     };
 
-    let stopped = Rustyard::manage_or_stop(&entry, &here, Err(rustyard_core::pkgmgr::TimedOut), &[]);
+    let stopped = Rustyard::manage_or_stop(&entry, &here, Err(rustyard_core::pkgmgr::TimedOut.into()), &[]);
     let e = stopped.expect("it stops").unwrap_err();
     assert!(e.contains("Cargo gave no answer"), "{e}");
     assert!(!e.contains("no longer installed"), "{e}");
+    for manager in [Manager::Cargo, Manager::CargoBinstall] {
+        let mut stale = here.clone();
+        stale.manager = manager;
+        use rustyard_core::pkgmgr::CopyError;
+        assert!(Rustyard::manage_or_stop(&entry, &stale, Err(CopyError::OtherSource), &[]).is_none());
+        for why in [CopyError::NoCargo, CopyError::Unavailable] {
+            let stopped = Rustyard::manage_or_stop(&entry, &stale, Err(why), &[]);
+            let e = stopped.expect("keep the known copy").unwrap_err();
+            assert!(e.contains("could not list"), "{e}");
+        }
+    }
     assert!(Rustyard::manage_or_stop(&entry, &here, Ok(false), &[]).is_none());
     assert!(
         Rustyard::manage_or_stop(&entry, &here, Ok(true), &[])
             .expect("it manages")
             .unwrap()
             .adopts()
+    );
+}
+
+#[test]
+fn switching_language_updates_resolved_locale_and_labels() {
+    let dir = std::env::temp_dir().join(format!("rustyard-gui-flow-lang-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let paths = Paths {
+        isolated: true,
+        ..Paths::under(dir.clone())
+    };
+    let mut app = Rustyard::boot_with_locale(paths, Locale::ZhCn).0;
+    app.busy.insert("eza".into(), "Installing…");
+
+    assert_eq!(app.locale(), Locale::ZhCn);
+    assert_eq!(app.oxidize_label(), app.t().oxidize_label(app.host.platform.os));
+    assert_eq!(app.t().sync_status(app.sync_status), "已缓存");
+    assert_eq!(app.busy_label("eza").as_deref(), Some("安装中…"));
+
+    let _ = app.update(Message::SetLanguage(LanguageChoice::Ja));
+    assert_eq!(app.locale(), Locale::Ja);
+    assert_eq!(app.t().sync_status(app.sync_status), "キャッシュ済み");
+    assert_eq!(app.busy_label("eza").as_deref(), Some("インストール中…"));
+
+    let _ = app.update(Message::SetLanguage(LanguageChoice::En));
+    assert_eq!(app.locale(), Locale::En);
+    assert_eq!(app.t().sync_status(app.sync_status), "cached");
+    assert_eq!(app.busy_label("eza").as_deref(), Some("Installing…"));
+
+    let _ = app.update(Message::SetLanguage(LanguageChoice::Uk));
+    assert_eq!(app.locale(), Locale::Uk);
+    assert_eq!(app.t().language_choice(LanguageChoice::Uk), "Українська");
+    assert_eq!(Config::load(&app.paths).language, LanguageChoice::Uk);
+
+    let _ = app.update(Message::SetLanguage(LanguageChoice::System));
+    assert_eq!(app.locale(), Locale::ZhCn);
+    assert_eq!(app.t().sync_status(app.sync_status), "已缓存");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn russian_switching_keeps_search_and_navigation_and_survives_restart() {
+    let (_home, mut app) = opened("russian");
+    assert_eq!(app.config.language, LanguageChoice::System);
+    let _ = app.update(Message::SetTheme(ThemeChoice::Dark));
+    let _ = app.update(Message::Query("ripgrep".into()));
+    let _ = app.update(Message::Open("ripgrep".into()));
+    let page = app.page;
+    let detail = app.detail.clone();
+    assert!(detail.is_some());
+    for (choice, title) in [
+        (LanguageChoice::Ru, "Настройки"),
+        (LanguageChoice::En, "Settings"),
+        (LanguageChoice::Ru, "Настройки"),
+    ] {
+        let _ = app.update(Message::SetLanguage(choice));
+        assert_eq!(app.t().settings_title(), title);
+        assert_eq!(app.page, page);
+        assert_eq!(app.detail, detail);
+        assert_eq!(app.query, "ripgrep");
+        assert_eq!(Config::load(&app.paths).language, choice);
+    }
+    let mut restarted = Rustyard::boot_with_locale(app.paths.clone(), Locale::Ja).0;
+    assert_eq!(restarted.locale(), Locale::Ru);
+    assert_eq!(restarted.t().language_choice(LanguageChoice::System), "Как в системе");
+    let _ = restarted.update(Message::SetLanguage(LanguageChoice::System));
+    assert_eq!(restarted.locale(), Locale::Ja);
+    let saved = Config::load(&restarted.paths);
+    assert_eq!(saved.language, LanguageChoice::System);
+    assert_eq!(saved.theme, ThemeChoice::Dark);
+}
+
+#[test]
+fn russian_batch_confirmation_keeps_all_twenty_one_plans() {
+    let (_home, mut app) = opened("russian-batch");
+    let _ = app.update(Message::SetLanguage(LanguageChoice::Ru));
+    let selected = ids(&app, 21);
+    let plans = selected.iter().map(|id| Ok(plan(id, Format::Msi))).collect();
+    let _ = app.update(Message::PlansReady(Vec::new(), plans, Intent::Copy, None));
+    let Some(Dialog::Install { plans, .. }) = &app.dialog else {
+        panic!("expected confirmation")
+    };
+    assert_eq!(plans.len(), 21);
+    assert!(plans.iter().map(|p| &p.id).eq(&selected));
+    let _ = app.view();
+    let _ = app.update(Message::Cancel);
+    assert!(app.dialog.is_none() && app.busy.is_empty());
+}
+
+fn updated_while_open(app: &mut Rustyard, id: &str) {
+    let _ = app.update(Message::Done {
+        run: 0,
+        update: true,
+        installs: vec![(id.into(), Ok(receipt(id, &[])))],
+        notes: Vec::new(),
+        still_open: vec![StillRunning::new(id, id, "0.9", "1")],
+    });
+}
+
+#[test]
+fn an_app_updated_while_open_offers_to_restart_it() {
+    let (_home, mut app) = opened("still-open");
+    let id = ids(&app, 1).remove(0);
+    updated_while_open(&mut app, &id);
+    assert!(app.notice.is_none(), "the card says it: {:?}", app.notice);
+    assert_eq!(app.still_open.len(), 1);
+
+    assert_eq!(app.update(Message::RestartApp(id.clone())).units(), 1);
+    assert_eq!(app.update(Message::RestartApp(id.clone())).units(), 0, "asked once");
+
+    for (closed, says) in [
+        (Ok(Closed::Declined), "did not get permission"),
+        (Ok(Closed::Asking), "still open"),
+        (Err("no such program".into()), "no such program"),
+    ] {
+        assert_eq!(app.update(Message::AppClosed(id.clone(), closed)).units(), 0);
+        let (msg, error) = app.notice.take().expect("why it was not restarted");
+        assert!(msg.contains(says) && error, "{msg}");
+        assert!(!app.still_open[0].closing, "it can be tried again");
+    }
+
+    assert_eq!(
+        app.update(Message::AppClosed(id.clone(), Ok(Closed::Yes))).units(),
+        1,
+        "the new version opens"
+    );
+    assert!(app.still_open.is_empty());
+}
+
+#[test]
+fn a_restart_offer_can_be_closed_and_the_next_update_replaces_it() {
+    let (_home, mut app) = opened("still-open-close");
+    let id = ids(&app, 1).remove(0);
+    updated_while_open(&mut app, &id);
+    updated_while_open(&mut app, &id);
+    assert_eq!(app.still_open.len(), 1, "one offer for each app");
+    let _ = app.update(Message::LeaveOpen(id.clone()));
+    assert!(app.still_open.is_empty());
+    assert_eq!(app.update(Message::RestartApp(id)).units(), 0);
+}
+
+#[test]
+fn the_restart_of_rustyard_says_what_it_waits_for() {
+    let (_home, mut app) = opened("restart-waits");
+    assert_eq!(app.restart_waits_for(), None);
+    let two = ids(&app, 2);
+    let name = app.index.app(&two[0]).unwrap().manifest.name.clone();
+    app.busy.insert(two[0].clone(), "Updating…");
+    assert_eq!(
+        app.restart_waits_for(),
+        Some(format!("You can restart when {name} is done"))
+    );
+    app.busy.insert(two[1].clone(), "Updating…");
+    assert_eq!(
+        app.restart_waits_for().as_deref(),
+        Some("You can restart when 2 apps are done")
     );
 }

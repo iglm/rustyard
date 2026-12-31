@@ -1,0 +1,5 @@
+name = "Rocx"
+repository = "https://github.com/ExcerWise/Rocx"
+category = "productivity"
+gui = true
+keywords = ["word processor", "docx", "odt", "office", "writer", "pdf"]

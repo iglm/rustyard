@@ -27,9 +27,99 @@ The commands of `rustyard-registry`, `rustyard-compat` and `app-check`: [CI-TOOL
 - `comments [<path>...]`: finds [comments](#comments) that the code should replace, in the whole repository or in the paths you name.
 - `packages`: builds the `.deb` and `.rpm` ([packaging/README.md](../packaging/README.md#linux-packages)).
 - `e2e <path-to-rustyard>`: installs, updates and removes real apps with a built Rustyard. Set `RUSTYARD_HOME` to keep it away from your own installs.
+- `gui-preview` renders [desktop scenarios](#desktop-previews) without a window or screen capture.
 - `macos-app`: builds the macOS app bundle, below.
 - `merge-thanks <number>`: prints the comment that thanks a merged pull request's author with their [crew level and stamps](../CONTRIBUTING.md#crew-levels-and-stamps). The Thanks workflow posts it.
 - `site-web`: builds the website's browser code as WebAssembly: `site` for every page, and `home`, with the search, for the front page.
+
+## Desktop previews
+
+From the workspace root, use the pinned toolchain and a populated Cargo cache. On a fresh checkout run `cargo fetch --locked` first. The preview test runs offline. Set `CARGO_NET_OFFLINE=true` to run the outer Cargo command offline too.
+
+### Capture one screen
+
+```sh
+cargo xtask gui-preview --list --json
+cargo xtask gui-preview --screen settings --locale ja --json
+cargo xtask gui-preview --screen search --query "text editor" --locale en --json
+cargo xtask gui-preview --screen card --app bat --step scroll:400 --locale zh-CN --json
+cargo xtask gui-preview --screen card --app bat --locale en --step f1 --step escape --json
+cargo xtask gui-preview --screen settings --locale en --step click:Language --json
+cargo xtask gui-preview --screen settings --locale ja --step click:English --json
+cargo xtask gui-preview --screen batch --step cancel --json
+cargo xtask gui-preview --screen path-conflicts --size 860x560 --doctor --json
+```
+
+For agents, `--json` reserves stdout for a single JSON object. The initial frame and each step have their own PNG and metadata file. Read `png` and `metadata` for the final frame, `frames` for the sequence and `events` for the trace. On failure the command exits nonzero and returns `ok: false`, an error and paths to the last frame when available.
+
+Use `--list` for identifiers from the embedded catalog. `--locale` sets the simulated system language, just like `--system`. The search and card defaults are `grep` and `ripgrep`. Each run starts with fresh fixtures. Setup is a read-only Windows preview.
+
+Repeat `--step` to build a sequence. Use `click:LABEL` for a unique visible text or `at:X,Y` for a logical point from `state.actions` in the previous frame. For example, two controls can have the same System label. Use `scroll:400` to scroll down or `scroll:-400` to scroll up, `back` to leave a card, and `cancel` to click the dialog's Cancel button. A clickable label may initiate a blocked action. The driver rejects messages such as opening a URL, installing software or changing the system.
+
+In Settings, click the Language label to inspect the dropdown. A direct click on a hidden language name such as `click:English` opens the dropdown first. While the menu is open, clicks and captures by label target only its options. The driver scrolls the requested option into view when the list is long.
+
+### Smart Capture
+
+```sh
+cargo xtask gui-preview --screen settings --locale en --capture "Made by" --parent 1 --json
+cargo xtask gui-preview --screen settings --locale en --capture System --occurrence 2 --padding 3 --json
+```
+
+`--capture` selects an exact label after all steps. The driver tries to scroll an offscreen label into view.
+Use `--occurrence` to disambiguate matches in layout order, starting at 1. Use `--parent 1` for the
+enclosing widget or a higher level for a larger group. Padding is in logical pixels and defaults to 6.
+Read `capture.png` in the JSON response for the crop and `png` for its full frame. The crop's `pixels`
+are the source rectangle in physical pixels, in x, y, width, height order.
+
+### Run a scenario
+
+```sh
+cargo xtask gui-preview --scenario language-switch --system ru-RU --theme dark --size 860x560 --scale 1.5 --out target/gui-preview
+cargo xtask gui-preview --scenario batch-cancel
+cargo xtask gui-preview --scenario all --matrix
+```
+
+Each invocation prints a new run directory. Open a PNG to see the iced view. Its JSON lists the logical window size, scale, theme, selected and resolved languages, screen, query, item count, visible text rectangles, scroll offsets and clickable labels found by hit testing. Points and rectangles use logical pixels. A text overflow warning means the paragraph needs more room than its layout box. Check the image because the text can extend into padding. The locator rejects missing or ambiguous visible labels.
+
+The default scenario scrolls the catalog, enters a search through the text input and opens a fixture card. In Settings it dismisses an empty language search with Escape, searches by native name and locale code, and selects results by click and Enter. It replays the choices on the card to check that navigation and the query survive, then reloads the saved config with an English system locale and clicks System. The batch scenario checks all 21 selected IDs before clicking Cancel.
+
+`events.jsonl` distinguishes widget events from messages sent directly to the model. The driver uses Tiny-Skia, the embedded index, fixture plans and an isolated, temporary profile. It skips startup probes, restricts messages before update, and processes only widget operations from the iced task queue. The desktop app and CLI have no preview switch. Native Windows dialogs, assistive technology and GPU rendering still need separate checks.
+
+To compare two runs, pass the first run directory as `--compare <directory>` with the same options on the same host. This compares the saved state, text and geometry for each frame and the complete frame list. It never writes to the reference. Only compare PNG pixels with matching fonts, platform and renderer. A complete run has a `success.json` with frame names and elapsed milliseconds.
+
+### Visual Diff
+
+```powershell
+$baseline = cargo xtask gui-preview --screen settings --locale en --json | ConvertFrom-Json
+cargo xtask gui-preview --screen settings --locale ru --diff $baseline.directory --json
+```
+
+Give `--diff` the first run's `directory` to compare matching frames or its `png` to compare just the
+final frame. Use the same dimensions, fonts and platform. Each differing frame gets a highlighted
+PNG. Read `diff.changed_frames` and `diff.frames` in the JSON response or open `diff.json` for pixel
+counts, percentages and bounding rectangles in physical pixels. The reference stays untouched.
+
+The default comparison is exact. With `--tolerance 3`, a pixel changes when any RGBA channel differs
+by more than 3 on the 0–255 scale. Add `--fail-on-diff` for a nonzero exit after the report is saved.
+
+To exercise the error path, use `--scenario missing-button`, `--scenario blocked-action` or `--scenario timeout --timeout-ms 50`. Each should exit with an error and print the last frame path.
+
+The matrix renders nine desktop views in English, Simplified Chinese, Japanese, Russian and Turkish at 1180×780 and 860×560, both themes and 100% and 150% scale. That produces 360 images. Windows adds 20 setup images at 480×360 for a total of 380. Use the same fonts as the desktop app for Chinese and Japanese, including Noto Sans CJK SC and JP on Linux. CI checks the JSON response and language switching on Windows. Select `gui_matrix` when running CI manually to download the full set from the workflow artifacts.
+
+### Layout Doctor
+
+```sh
+cargo xtask gui-preview --screen card --locale en --doctor --json
+cargo xtask gui-preview --scenario all --matrix --doctor --json
+```
+
+`--doctor` writes `doctor.json` and an annotated PNG for each frame with findings. In the JSON response,
+read `doctor.issues` for the count and `doctor.frames` for the text, rectangles and image paths.
+Orange marks a paragraph larger than its box, pink marks intersecting visible labels and blue marks
+text crossing the window edge. Normal scrolling and labels behind an open dialog are excluded.
+Inspect the marked frames before changing the layout. Bounds can include empty space.
+Add `--fail-on-issues` to exit nonzero after writing the full report. The optional Windows matrix
+includes these reports in its artifacts.
 
 ## Comments
 
@@ -48,6 +138,28 @@ Rust and CSS files have no comments, with the exceptions below. Agents and peopl
 - `///` on types that derive `Parser`, `Args`, `Subcommand`, `ValueEnum` or `JsonSchema`: they become the `--help` text or a schema.
 
 The check cannot tell whether an `EXTERNAL` comment is true. In review, ask whether we could change the thing it describes. If we could, change it and delete the comment.
+
+## Desktop text
+
+Use the active `I18n` in the desktop app and Windows setup. Put the whole message in
+[`crates/rustyard/locales`](../crates/rustyard/locales). Add the key to `en.toml`, and to the
+other languages you can translate well. A language without the key, or with an empty text for it, shows
+the English text until someone translates it. A translation keeps the named placeholders of the English
+text and can reorder them. If you change the placeholders in English, update the translations or remove them.
+For example, use `t.settings_version(VERSION)` for the version. Read app names, counts, paths and
+other changing values from the registry or runtime state. Use IDs or enums for decisions so a
+translation change cannot change behavior.
+
+```sh
+cargo test -p xtask --test desktop_i18n
+```
+
+It runs in the workspace tests in CI. It checks common desktop widgets and helpers for
+literal text, including inside iced layout macros. It also checks calls to catalog methods for
+hardcoded values such as a version, count or path. Symbols, known brand names and test fixtures can
+stay in Rust. Review new helpers and text passed across functions by hand. Add new text-bearing
+widget arguments to [the check](../crates/xtask/tests/desktop_i18n.rs) with a failing example.
+The build stops on unknown keys and wrong placeholders, and lists the missing translations as warnings.
 
 ## The API and WebAssembly
 

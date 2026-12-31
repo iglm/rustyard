@@ -97,6 +97,103 @@ fn restore_with_good_receipts_opens_the_original_again() {
 }
 
 #[test]
+fn a_failed_restore_can_be_retried_without_losing_other_names() {
+    let (dir, paths) = paths_in("restore-retry");
+    let first = receipt("a-id", "ls", Mode::Redirect);
+    let other = receipt("b-id", "cat", Mode::Retire);
+    let other_only = synced(&paths, &other);
+    let both = synced(&paths, &first);
+    let script = native(&paths);
+    let blocked = script.with_extension(format!("tmp{}", std::process::id()));
+    fs::create_dir(&blocked).unwrap();
+
+    assert!(restore(&paths, "a-id").is_err());
+    assert_eq!(receipts::load(&paths, "a-id").unwrap(), first);
+    assert_eq!(receipts::load(&paths, "b-id").unwrap(), other);
+    assert_eq!(fs::read(&script).unwrap(), both);
+
+    fs::remove_dir(&blocked).unwrap();
+    restore(&paths, "a-id").unwrap();
+    assert_eq!(fs::read(&script).unwrap(), other_only);
+    assert!(receipts::load(&paths, "a-id").unwrap().replaces.is_empty());
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_failed_restore_of_the_last_name_rebuilds_the_removed_script() {
+    let (dir, paths) = paths_in("restore-last");
+    let first = receipt("a-id", "ls", Mode::Retire);
+    let before = synced(&paths, &first);
+    let blocked = generated(&paths, if cfg!(windows) { Family::Sh } else { Family::PowerShell });
+    fs::create_dir(&blocked).unwrap();
+
+    let error = restore(&paths, "a-id").unwrap_err();
+    assert!(error.to_string().contains(&blocked.display().to_string()));
+    assert_eq!(receipts::load(&paths, "a-id").unwrap(), first);
+    assert_eq!(fs::read(native(&paths)).unwrap(), before);
+
+    fs::remove_dir(&blocked).unwrap();
+    restore(&paths, "a-id").unwrap();
+    assert!(!native(&paths).exists());
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_failed_restore_leaves_a_name_since_taken_by_another_app() {
+    let (dir, paths) = paths_in("restore-taken");
+    let unclaimed = receipt("a-id", "cat", Mode::Retire);
+    let mut cleared = unclaimed.clone();
+    let mut before = std::mem::take(&mut cleared.replaces);
+    before.extend(receipt("a-id", "ls", Mode::Redirect).replaces);
+    receipts::save(&paths, &cleared).unwrap();
+    let owner = receipt("b-id", "ls", Mode::Retire);
+    synced(&paths, &owner);
+
+    recover_restore(&paths, cleared, before, Error::new("write failed"));
+    assert_eq!(receipts::load(&paths, "a-id").unwrap(), unclaimed);
+    assert_eq!(receipts::load(&paths, "b-id").unwrap(), owner);
+    assert!(!behind(&paths));
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn recovery_skips_changed_missing_or_unreadable_receipts() {
+    let (dir, paths) = paths_in("restore-changed");
+    let mut cleared = receipt("a-id", "ls", Mode::Retire);
+    let before = std::mem::take(&mut cleared.replaces);
+    let recover = || recover_restore(&paths, cleared.clone(), before.clone(), Error::new("write failed"));
+
+    let newer = receipt("a-id", "cat", Mode::Redirect);
+    receipts::save(&paths, &newer).unwrap();
+    recover();
+    assert_eq!(receipts::load(&paths, "a-id").unwrap(), newer);
+    receipts::delete(&paths, "a-id").unwrap();
+    recover();
+    assert!(receipts::load(&paths, "a-id").is_none());
+
+    receipts::save(&paths, &cleared).unwrap();
+    fs::write(paths.receipts.join("other.toml"), "id = [").unwrap();
+    assert!(recover().to_string().contains("other.toml"));
+    assert_eq!(receipts::load(&paths, "a-id").unwrap(), cleared);
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_failed_restore_reports_both_the_script_and_receipt_errors() {
+    let (dir, paths) = paths_in("restore-save");
+    let mut cleared = receipt("a-id", "ls", Mode::Redirect);
+    let before = std::mem::take(&mut cleared.replaces);
+    receipts::save(&paths, &cleared).unwrap();
+    fs::create_dir(paths.receipts.join(format!("a-id.tmp{}", std::process::id()))).unwrap();
+    let error = recover_restore(&paths, cleared, before, Error::new("script failed")).to_string();
+    assert!(
+        error.contains("script failed") && error.contains("a-id.toml"),
+        "{error}"
+    );
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn a_restore_while_powershell_answers_is_not_undone() {
     let (dir, paths) = paths_in("restore-during-sync");
     synced(&paths, &receipt("a-id", "ls", Mode::Redirect));

@@ -3,6 +3,11 @@ use rustyard_core::github;
 use rustyard_core::manifest::{Manifest, Source};
 use rustyard_core::pkgmgr::Manager;
 use rustyard_core::platform::{Os, Platform};
+use rustyard_core::registry::{App, Index};
+use rustyard_core::virustotal;
+use serde_json::json;
+use std::io::Write;
+use std::path::Path;
 
 pub(super) struct Files {
     pub(super) assets: Vec<assets::Asset>,
@@ -168,6 +173,30 @@ pub(super) fn offered_files(m: &Manifest, assets: &[assets::Asset]) -> Vec<asset
     offered
 }
 
+fn checksum_gaps(app: &App) -> Vec<String> {
+    let assets = &app.meta.assets;
+    offered_files(&app.manifest, assets)
+        .into_iter()
+        .filter(|file| file.digest.as_deref().and_then(virustotal::sha256_of).is_none())
+        .filter(|file| assets::checksum_candidates(assets, &file.name).is_empty())
+        .map(|file| file.name)
+        .collect()
+}
+
+pub(super) fn report_checksum_gaps(path: &Path) -> Result<(), Vec<String>> {
+    let bytes = std::fs::read(path).map_err(|e| vec![format!("{}: {e}", path.display())])?;
+    let index = Index::parse(&bytes).map_err(|e| vec![format!("{}: {e}", path.display())])?;
+    let mut apps = Vec::new();
+    for app in index.every_app() {
+        let files = checksum_gaps(app);
+        if !files.is_empty() {
+            apps.push(json!({"id": app.id(), "release": app.meta.latest_version, "files": files}));
+        }
+    }
+    let report = json!({"generated_at": index.generated_at, "apps": apps});
+    writeln!(std::io::stdout().lock(), "{report}").map_err(|e| vec![e.to_string()])
+}
+
 pub(super) fn linux_file(m: &Manifest, assets: &[assets::Asset]) -> Option<assets::Asset> {
     let target = Platform::TARGETS
         .into_iter()
@@ -185,8 +214,35 @@ pub(super) fn linux_file(m: &Manifest, assets: &[assets::Asset]) -> Option<asset
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{OLD, TAR, new_project};
-    use rustyard_core::registry::{Index, bundled};
+    use crate::test_support::{OLD, SHA, TAR, app, new_project};
+    use rustyard_core::registry::bundled;
+
+    #[test]
+    fn a_windows_checksum_does_not_cover_linux_or_macos() {
+        let win = "tool-x86_64-pc-windows-msvc.zip";
+        let sum = format!("{win}.sha256");
+        let mac = "tool-x86_64-apple-darwin.tar.gz";
+        let mut sample = app("v1", None, None, &[(win, ""), (&sum, ""), (TAR, ""), (mac, "")]);
+        sample.meta.verified_build = Some(true);
+        for asset in &mut sample.meta.assets {
+            asset.digest = None;
+        }
+        let mut gaps = checksum_gaps(&sample);
+        gaps.sort();
+        assert_eq!(gaps, [mac, TAR]);
+    }
+
+    #[test]
+    fn a_digest_or_a_release_checksum_excludes_a_download_from_the_report() {
+        let digest = format!("sha256:{SHA}");
+        let mut sample = app("v1", None, None, &[(TAR, &digest)]);
+        assert!(checksum_gaps(&sample).is_empty());
+        sample.meta.assets[0].digest = Some("sha256:bad".into());
+        assert_eq!(checksum_gaps(&sample), [TAR]);
+
+        let sums = app("v1", None, None, &[(TAR, ""), ("SHA256SUMS", "")]);
+        assert!(checksum_gaps(&sums).is_empty());
+    }
 
     #[test]
     fn linux_counts_when_its_only_builds_are_deb_and_rpm() {

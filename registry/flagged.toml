@@ -11,12 +11,28 @@ file = "cleannet_8.1.1_x64-setup.exe"
 sha256 = "768a15bec46b40bfdf153b6e617a345f613b85578b623e59c1dcedbb7ad7edef"
 date = "2026-12-22"
 pull_request = 406
+resolved = "Not cleared by the vendors, but Rustyard does not install this file. CleanNet is listed with the MSI from v8.1.2, which no engine on VirusTotal flags."
 
 [flagged.engines]
 APEX = "Malicious"
 DeepInstinct = "MALICIOUS"
 "Microsoft Defender" = "Trojan:Win32/Wacatac.C!ml"
 Sophos = "Generic ML PUA (PUA)"
+
+[[flagged]]
+app = "rclash"
+repository = "https://github.com/2716190547/Rclash"
+repo_id = 1493666244
+owner_id = 162659245
+version = "v0.2.8"
+file = "Rclash-v0.2.8-windows-x86_64-setup.exe"
+sha256 = "2ed988c5a3e1d51b481f7121b573eb7348f5ccbe13b710e72fe5cfa08b44bb82"
+date = "2026-12-29"
+pull_request = 774
+
+[flagged.engines]
+"Microsoft Defender" = "Trojan:Win32/Wacatac.B!ml"
+Trapmine = "malicious.high.ml.score"
 
 [[flagged]]
 app = "rusterm"

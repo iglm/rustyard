@@ -1,6 +1,9 @@
 use crate::paths::Paths;
+use crate::pkgmgr;
+use crate::receipts::{self, Method};
 use crate::{Result, bail};
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 pub fn bin_on_path(paths: &Paths) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| same_dir(&d, &paths.bin)))
@@ -9,6 +12,177 @@ pub fn bin_on_path(paths: &Paths) -> bool {
 fn same_dir(a: &Path, b: &Path) -> bool {
     let norm = |p: &Path| p.to_string_lossy().trim_end_matches(['/', '\\']).to_lowercase();
     if cfg!(windows) { norm(a) == norm(b) } else { a == b }
+}
+
+#[derive(Debug, Clone)]
+pub struct ShadowedCommand {
+    pub command: String,
+    pub first: PathBuf,
+    pub managed: PathBuf,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PathReport {
+    pub checked: usize,
+    pub conflicts: Vec<ShadowedCommand>,
+}
+
+pub fn path_conflicts(paths: &Paths) -> Result<Vec<ShadowedCommand>> {
+    Ok(path_report(paths)?.conflicts)
+}
+
+pub fn path_report(paths: &Paths) -> Result<PathReport> {
+    if !paths.bin.is_dir() {
+        bail!("cannot check PATH conflicts: {} is missing", paths.bin.display());
+    }
+    if !bin_on_path(paths) {
+        bail!("cannot check PATH conflicts: {} is not on PATH", paths.bin.display());
+    }
+    let (installed, bad) = receipts::scan(paths);
+    if let Some(path) = bad.first() {
+        bail!("cannot check PATH conflicts: could not read {}", path.display());
+    }
+    let extensions = pkgmgr::extensions();
+    let mut commands = BTreeMap::new();
+    for receipt in installed {
+        if !matches!(receipt.method, Method::Managed { .. }) {
+            continue;
+        }
+        for exe in receipt.executables {
+            let Some((name, rank)) = managed_command(paths, &exe, &extensions) else {
+                continue;
+            };
+            let current = commands
+                .entry((name, receipt.id.clone()))
+                .or_insert_with(|| (rank, exe.clone()));
+            if rank < current.0 {
+                *current = (rank, exe);
+            }
+        }
+    }
+    let mut report = PathReport {
+        checked: commands.len(),
+        conflicts: Vec::new(),
+    };
+    for ((command, _), (_, managed)) in commands {
+        let Some(first) = pkgmgr::which(&command) else {
+            bail!(
+                "cannot find {command} on PATH even though {} is installed",
+                managed.display()
+            );
+        };
+        match same_program(&first, &managed) {
+            Some(true) => {}
+            Some(false) => report.conflicts.push(ShadowedCommand {
+                command,
+                first,
+                managed,
+            }),
+            None => bail!(
+                "cannot tell whether {} and {} are the same file",
+                first.display(),
+                managed.display()
+            ),
+        }
+    }
+    Ok(report)
+}
+
+fn managed_command(paths: &Paths, exe: &Path, extensions: &[String]) -> Option<(String, usize)> {
+    if !same_dir(exe.parent()?, &paths.bin) || exe.components().any(|c| c == std::path::Component::ParentDir) {
+        return None;
+    }
+    let (command, rank) = if cfg!(windows) {
+        let suffix = exe.extension()?.to_str()?;
+        let rank = extensions
+            .iter()
+            .position(|ext| ext.strip_prefix('.').is_some_and(|e| e.eq_ignore_ascii_case(suffix)))?;
+        (exe.file_stem()?.to_str()?.to_ascii_lowercase(), rank)
+    } else {
+        (exe.file_name()?.to_str()?.to_owned(), 0)
+    };
+    (crate::manifest::is_valid_binary(&command) && pkgmgr::is_executable(exe)).then_some((command, rank))
+}
+
+fn same_program(a: &Path, b: &Path) -> Option<bool> {
+    if a == b {
+        return Some(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let left = std::fs::metadata(a).ok()?;
+        let right = std::fs::metadata(b).ok()?;
+        Some(left.dev() == right.dev() && left.ino() == right.ino())
+    }
+    #[cfg(windows)]
+    {
+        Some(file_id(a)? == file_id(b)?)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        None
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn file_id(path: &Path) -> Option<(u64, [u8; 16])> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::{ERROR_CANT_ACCESS_FILE, HANDLE};
+    use windows::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FileAttributeTagInfo, FileIdInfo,
+        GetFileInformationByHandleEx,
+    };
+    let mut options = std::fs::File::options();
+    options.access_mode(0);
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(e) if e.raw_os_error() == Some(ERROR_CANT_ACCESS_FILE.0 as i32) => {
+            // EXTERNAL: Windows can refuse to open an app execution alias by its target.
+            let entry = options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0).open(path).ok()?;
+            let mut tag = FILE_ATTRIBUTE_TAG_INFO::default();
+            // SAFETY: entry stays open and the buffer matches FileAttributeTagInfo.
+            unsafe {
+                GetFileInformationByHandleEx(
+                    HANDLE(entry.as_raw_handle()),
+                    FileAttributeTagInfo,
+                    std::ptr::from_mut(&mut tag).cast(),
+                    std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+                )
+            }
+            .ok()?;
+            if !app_execution_alias(tag.FileAttributes, tag.ReparseTag) {
+                return None;
+            }
+            entry
+        }
+        Err(_) => return None,
+    };
+    let mut info = FILE_ID_INFO::default();
+    // SAFETY: file owns the handle and the buffer is a writable FILE_ID_INFO of the given size.
+    unsafe {
+        GetFileInformationByHandleEx(
+            HANDLE(file.as_raw_handle()),
+            FileIdInfo,
+            std::ptr::from_mut(&mut info).cast(),
+            std::mem::size_of::<FILE_ID_INFO>() as u32,
+        )
+    }
+    .ok()?;
+    windows_id(info.VolumeSerialNumber, info.FileId.Identifier)
+}
+
+#[cfg(windows)]
+fn app_execution_alias(attributes: u32, tag: u32) -> bool {
+    use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+    const IO_REPARSE_TAG_APPEXECLINK: u32 = 0x8000_001b;
+    attributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 && tag == IO_REPARSE_TAG_APPEXECLINK
+}
+
+#[cfg(windows)]
+fn windows_id(volume: u64, id: [u8; 16]) -> Option<(u64, [u8; 16])> {
+    (volume != 0 && id != [0; 16]).then_some((volume, id))
 }
 
 #[cfg(not(windows))]
@@ -34,31 +208,22 @@ fn add_dir(bin: &str) -> Result<String> {
 #[cfg(not(windows))]
 fn add_dir(bin: &str) -> Result<String> {
     let home = dirs::home_dir().ok_or_else(|| crate::Error::new("no home directory"))?;
-    let mut files = vec![home.join(".profile")];
-    if cfg!(target_os = "macos") || std::env::var("SHELL").is_ok_and(|s| s.ends_with("zsh")) {
-        files.push(zsh_dir(&home).join(".zprofile"));
-    }
-    if std::env::var("SHELL").is_ok_and(|s| s.ends_with("bash")) && home.join(".bash_profile").exists() {
-        files.push(home.join(".bash_profile"));
-    }
-    let quoted = bin.replace('"', "\\\"");
-    let line = format!("\n{MARKER}\nexport PATH=\"{quoted}:$PATH\"\n");
     let mut changed = Vec::new();
-    for f in files {
-        let existing = std::fs::read_to_string(&f).unwrap_or_default();
-        if existing.contains(MARKER) {
+    for (file, line) in profile_lines(&home, bin) {
+        let existing = std::fs::read(&file).unwrap_or_default();
+        if String::from_utf8_lossy(&existing).lines().any(|l| l.trim() == line) {
             continue;
         }
-        if let Some(dir) = f.parent() {
+        if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir)?;
         }
         use std::io::Write;
         std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(&f)?
-            .write_all(line.as_bytes())?;
-        changed.push(f.display().to_string());
+            .open(&file)?
+            .write_all(format!("\n{MARKER}\n{line}\n").as_bytes())?;
+        changed.push(file.display().to_string());
     }
     Ok(if changed.is_empty() {
         "Your shell profile already adds Rustyard's bin directory to PATH.".into()
@@ -70,13 +235,54 @@ fn add_dir(bin: &str) -> Result<String> {
     })
 }
 
-// EXTERNAL: zsh reads its startup files from the folder in ZDOTDIR instead of the home folder.
 #[cfg(not(windows))]
-fn zsh_dir(home: &Path) -> std::path::PathBuf {
-    std::env::var_os("ZDOTDIR")
-        .map(std::path::PathBuf::from)
-        .filter(|d| d.is_absolute())
-        .unwrap_or_else(|| home.to_path_buf())
+fn profile_lines(home: &Path, bin: &str) -> Vec<(PathBuf, String)> {
+    let shell = std::env::var("SHELL").unwrap_or_default();
+    let export = format!("export PATH=\"{}:$PATH\"", escaped_in_double_quotes(bin));
+    let mut out = vec![(home.join(".profile"), export.clone())];
+    if cfg!(target_os = "macos") || shell.ends_with("zsh") {
+        let dir = folder_from_env("ZDOTDIR").unwrap_or_else(|| home.to_path_buf());
+        out.push((dir.join(".zprofile"), export.clone()));
+    }
+    if shell.ends_with("bash") {
+        out.extend(bash_login_file(home).map(|file| (file, export)));
+    }
+    if shell.ends_with("fish") {
+        let config = folder_from_env("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
+        let dir = crate::replace::fish_quote(bin);
+        out.push((
+            config.join("fish").join("config.fish"),
+            format!("contains -- {dir} $PATH; or set -gx PATH {dir} $PATH"),
+        ));
+    }
+    out
+}
+
+// EXTERNAL: bash reads only the first of these that exists, and .profile when there is neither.
+#[cfg(not(windows))]
+fn bash_login_file(home: &Path) -> Option<PathBuf> {
+    [".bash_profile", ".bash_login"]
+        .map(|name| home.join(name))
+        .into_iter()
+        .find(|file| file.exists())
+}
+
+// EXTERNAL: zsh and fish read their startup files from the folder in ZDOTDIR and XDG_CONFIG_HOME when it is set.
+#[cfg(not(windows))]
+fn folder_from_env(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name).map(PathBuf::from).filter(|d| d.is_absolute())
+}
+
+#[cfg(not(windows))]
+fn escaped_in_double_quotes(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        if matches!(c, '\\' | '"' | '$' | '`') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 // EXTERNAL: Windows ignores case and a trailing `\` in PATH entries.
@@ -259,6 +465,25 @@ pub(crate) mod user_path {
 #[cfg(test)]
 mod tests {
     use super::with_dir;
+
+    #[cfg(windows)]
+    #[test]
+    fn path_conflicts_need_both_parts_of_a_windows_file_id() {
+        assert_eq!(super::windows_id(0, [3; 16]), None);
+        assert_eq!(super::windows_id(7, [0; 16]), None);
+        assert_eq!(super::windows_id(7, [3; 16]), Some((7, [3; 16])));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn path_conflicts_require_a_tagged_app_execution_alias() {
+        use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        let reparse = FILE_ATTRIBUTE_REPARSE_POINT.0;
+        assert!(super::app_execution_alias(reparse | 0x20, 0x8000_001b));
+        assert!(!super::app_execution_alias(0x20, 0x8000_001b));
+        assert!(!super::app_execution_alias(reparse, 0xa000_000c));
+        assert!(!super::app_execution_alias(reparse, 0));
+    }
 
     #[test]
     fn appends_to_the_user_path() {

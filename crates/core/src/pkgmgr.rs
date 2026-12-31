@@ -27,6 +27,61 @@ pub enum Task {
     Remove,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyError {
+    TimedOut,
+    OtherSource,
+    NoCargo,
+    Unavailable,
+}
+
+impl From<TimedOut> for CopyError {
+    fn from(_: TimedOut) -> Self {
+        Self::TimedOut
+    }
+}
+
+fn present(copy: std::result::Result<bool, CopyError>) -> std::result::Result<bool, TimedOut> {
+    match copy {
+        Ok(have) => Ok(have),
+        Err(CopyError::OtherSource) => Ok(true),
+        Err(CopyError::NoCargo | CopyError::Unavailable) => Ok(false),
+        Err(CopyError::TimedOut) => Err(TimedOut),
+    }
+}
+
+fn cargo_packages(list: &str) -> (HashSet<&str>, HashSet<&str>) {
+    let mut published = HashSet::new();
+    let mut other = HashSet::new();
+    for row in list.lines() {
+        let Some((name, rest)) = row.strip_suffix(':').and_then(|s| s.split_once(" v")) else {
+            continue;
+        };
+        let (version, from_elsewhere) = match rest.strip_suffix(')').and_then(|s| s.split_once(" (")) {
+            Some((version, source)) if !source.is_empty() => (version, true),
+            _ => (rest, false),
+        };
+        if name.is_empty() || name.contains(char::is_whitespace) || semver::Version::parse(version).is_err() {
+            continue;
+        }
+        if from_elsewhere {
+            other.insert(name);
+        } else {
+            published.insert(name);
+        }
+    }
+    published.retain(|name| !other.contains(name));
+    (published, other)
+}
+
+pub(crate) fn cargo_copy(list: &str, pkg: &str) -> std::result::Result<bool, CopyError> {
+    let (published, other) = cargo_packages(list);
+    if other.contains(pkg) {
+        return Err(CopyError::OtherSource);
+    }
+    Ok(published.contains(pkg))
+}
+
 impl Manager {
     pub const ALL: [Manager; 10] = [
         Manager::Winget,
@@ -181,8 +236,19 @@ impl Manager {
     }
 
     /// Whether this computer has `pkg` from this manager, or [`TimedOut`] when
-    /// the manager gave no answer within [`QUESTION_LIMIT`].
+    /// the manager gave no answer within [`QUESTION_LIMIT`]. A Cargo build
+    /// from another source counts as present. Use [`Self::matching_copy`]
+    /// to check its source.
     pub fn has_installed(self, pkg: &str) -> std::result::Result<bool, TimedOut> {
+        present(self.matching_copy(pkg))
+    }
+
+    /// Whether this manager has a copy Rustyard can manage. Cargo builds
+    /// from another source return [`CopyError::OtherSource`] even if a
+    /// published crate of the same name is also installed. A failed
+    /// Cargo listing returns [`CopyError::Unavailable`]. Without Cargo on PATH,
+    /// the source cannot be checked and this returns [`CopyError::NoCargo`].
+    pub fn matching_copy(self, pkg: &str) -> std::result::Result<bool, CopyError> {
         Ok(match self {
             Manager::Winget => {
                 query_in_time("winget", &["list", "--exact", "--source", "winget", "--id", pkg])?.is_some()
@@ -195,14 +261,18 @@ impl Manager {
                 .is_some_and(|status| status.ends_with(" ok installed")),
             Manager::Dnf => query_in_time("rpm", &["-q", pkg])?.is_some(),
             Manager::Pacman => query_in_time("pacman", &["-Q", pkg])?.is_some(),
-            Manager::CargoBinstall | Manager::Cargo => query_in_time("cargo", &["install", "--list"])?
-                .is_some_and(|list| list.lines().any(|l| l.split(" v").next() == Some(pkg))),
+            Manager::CargoBinstall | Manager::Cargo => {
+                let mut cmd = quiet("cargo", &["install", "--list"]).ok_or(CopyError::NoCargo)?;
+                let list = answer_within(&mut cmd, QUESTION_LIMIT)?.ok_or(CopyError::Unavailable)?;
+                return cargo_copy(&list, pkg);
+            }
         })
     }
 
-    /// Those of `pkgs` that are already on this computer. Asks once for them
-    /// all: [`Manager::has_installed`] can take a second for each. A manager
-    /// that gives no answer in time is [`TimedOut`].
+    /// Which of `pkgs` are installed and eligible for adoption. Excludes
+    /// Cargo builds from other sources. Checks the list in bulk because
+    /// [`Manager::has_installed`] can take a second per package. Returns
+    /// [`TimedOut`] when the manager gives no answer in time.
     pub fn installed_of<'a>(self, pkgs: &[&'a str]) -> std::result::Result<Vec<&'a str>, TimedOut> {
         let (program, args): (&str, &[&str]) = match self {
             Manager::Scoop => return Ok(pkgs.iter().copied().filter(|p| scoop_has(p)).collect()),
@@ -255,11 +325,7 @@ impl Manager {
                 .collect(),
             // EXTERNAL: Cargo prints `tool v1.0.0 (C:\src\tool):` for what was built from a folder or a repository, and
             // an update would put the published crate over it.
-            Manager::CargoBinstall | Manager::Cargo => out
-                .lines()
-                .filter(|l| !l.contains('('))
-                .filter_map(|l| Some(l.split_once(" v")?.0))
-                .collect(),
+            Manager::CargoBinstall | Manager::Cargo => cargo_packages(out).0,
             _ => out.lines().map(str::trim).collect(),
         }
     }
@@ -598,7 +664,24 @@ fn scoop_has(pkg: &str) -> bool {
     std::env::var_os("SCOOP")
         .map(PathBuf::from)
         .or_else(|| Some(dirs::home_dir()?.join("scoop")))
-        .is_some_and(|s| s.join("apps").join(pkg).exists())
+        .is_some_and(|s| scoop_installed(&s.join("apps").join(pkg)))
+}
+
+fn scoop_installed(dir: &std::path::Path) -> bool {
+    let Ok(entries) = dir.read_dir() else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        let path = entry.path();
+        if name == "current" {
+            return path.join("scoop-manifest.json").is_file() || path.join("manifest.json").is_file();
+        }
+        if name.starts_with('_') && name.contains(".old") {
+            return false;
+        }
+        path.join("scoop-install.json").is_file() || path.join("install.json").is_file()
+    })
 }
 
 fn query(program: &str, args: &[&str]) -> Option<String> {
@@ -862,6 +945,33 @@ mod tests {
     }
 
     #[test]
+    fn scoop_needs_a_manifest_or_a_version_record() {
+        use std::fs;
+
+        let dir = crate::archive::tests::temp_dir("scoop");
+        assert!(!scoop_installed(&dir));
+        for name in ["current", "_1.0.old.1", "1.0"] {
+            fs::create_dir(dir.join(name)).unwrap();
+        }
+        fs::write(dir.join("_1.0.old.1/install.json"), "{}").unwrap();
+        assert!(!scoop_installed(&dir));
+
+        for file in ["manifest.json", "scoop-manifest.json"] {
+            let path = dir.join("current").join(file);
+            fs::write(&path, r#"{"version":"1.0"}"#).unwrap();
+            assert!(scoop_installed(&dir));
+            fs::remove_file(path).unwrap();
+        }
+        for file in ["install.json", "scoop-install.json"] {
+            let path = dir.join("1.0").join(file);
+            fs::write(&path, "{}").unwrap();
+            assert!(scoop_installed(&dir));
+            fs::remove_file(path).unwrap();
+        }
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn reads_what_is_installed() {
         use Manager::*;
         let has = |m: Manager, pkg: &str, out: &str| m.parse_list(out).contains(pkg);
@@ -876,6 +986,54 @@ mod tests {
         assert!(has(Apt, "fish", apt) && !has(Apt, "bat", apt));
         let brew = "ripgrep\nsomeone/tap/tool\n";
         assert!(has(Homebrew, "someone/tap/tool", brew) && !has(Homebrew, "tool", brew));
+    }
+
+    #[test]
+    fn a_local_cargo_build_is_present_but_cannot_be_managed() {
+        let local = cargo_copy("tool v1.2.3 (/tmp/tool):", "tool");
+        assert_eq!(local, Err(CopyError::OtherSource));
+        assert_eq!(present(local), Ok(true));
+        assert_eq!(present(Ok(true)), Ok(true));
+        assert_eq!(present(Ok(false)), Ok(false));
+        assert_eq!(present(Err(CopyError::NoCargo)), Ok(false));
+        assert_eq!(present(Err(CopyError::Unavailable)), Ok(false));
+        assert_eq!(present(Err(CopyError::TimedOut)), Err(TimedOut));
+    }
+
+    #[test]
+    fn cargo_reads_only_package_headings() {
+        for row in [
+            "tool version:",
+            "tool v1oops:",
+            "tool v1.2.3",
+            "tool v1.2.3 (/tmp/tool)",
+            "tool v1.2.3 notes:",
+            "    tool v1.2.3:",
+        ] {
+            assert_eq!(cargo_copy(row, "tool"), Ok(false), "{row}");
+        }
+        let list = "tool v1.2.3-rc.1+build:\r\n    tool\r\n";
+        assert_eq!(cargo_copy(list, "tool"), Ok(true));
+        let local = "tool v1.2.3-rc.1+build (/tmp/tool v2 (dev)):\r\n    tool\r\n";
+        assert_eq!(cargo_copy(local, "tool"), Err(CopyError::OtherSource));
+    }
+
+    #[test]
+    fn a_cargo_copy_from_another_source_rules_out_adoption() {
+        let published = "tool v1.0.0:\n    tool\ntool-extra v1.0.0:\n    alias v1.0.0:\n";
+        for origin in [
+            "/tmp/tool",
+            "https://example.org/tool#abc",
+            "registry https://example.org",
+        ] {
+            let local = format!("tool v2.0.0 ({origin}):\n    tool\n");
+            for list in [format!("{published}{local}"), format!("{local}{published}")] {
+                assert_eq!(cargo_copy(&list, "tool"), Err(CopyError::OtherSource));
+                for manager in [Manager::Cargo, Manager::CargoBinstall] {
+                    assert_eq!(manager.parse_list(&list), HashSet::from(["tool-extra"]));
+                }
+            }
+        }
     }
 
     #[test]

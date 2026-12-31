@@ -1,0 +1,12 @@
+name = "FilePool"
+repository = "https://github.com/NilotpalBaruah42/FilePool"
+description = "Offline Windows file utility for converting, optimizing, enhancing and archiving files."
+category = "utilities"
+icon = "https://raw.githubusercontent.com/NilotpalBaruah42/FilePool/main/src-tauri/icons/icon.png"
+binaries = ["filepool"]
+gui = true
+
+[install.windows]
+type = "exe"
+asset_pattern = "FilePool_*_x64-setup.exe"
+arches = ["x86_64"]

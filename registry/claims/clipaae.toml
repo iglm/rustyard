@@ -1,0 +1,37 @@
+[localization]
+state = "yes"
+source = "author"
+evidence = "https://github.com/DaviFernandesDaSilva/ClipaAe/blob/daec9cf61639d82c43b7e5f253ec50a511d7c77d/README.md"
+quote = "Interface em PT-BR (com seletor de idioma), cor de destaque personalizável e configurações organizadas por categoria."
+
+[no-account]
+state = "yes"
+source = "author"
+evidence = "https://github.com/DaviFernandesDaSilva/ClipaAe/blob/daec9cf61639d82c43b7e5f253ec50a511d7c77d/README.md"
+quote = "Sem conta, sem nuvem, sem Electron: os clips ficam no teu PC."
+
+[works-offline]
+state = "partial"
+source = "author"
+evidence = "https://github.com/DaviFernandesDaSilva/ClipaAe/blob/daec9cf61639d82c43b7e5f253ec50a511d7c77d/README.md"
+quote = "Sem conta, sem nuvem, sem Electron: os clips ficam no teu PC."
+note = "Recording, clipping and editing are local; the app still checks GitHub for new versions."
+
+[custom-keybindings]
+state = "yes"
+source = "author"
+evidence = "https://github.com/DaviFernandesDaSilva/ClipaAe/blob/daec9cf61639d82c43b7e5f253ec50a511d7c77d/README.md"
+quote = "Tecla que salva o clip (padrão: Alt+S)"
+
+[system-tray]
+state = "yes"
+source = "author"
+evidence = "https://github.com/DaviFernandesDaSilva/ClipaAe/blob/daec9cf61639d82c43b7e5f253ec50a511d7c77d/README.md"
+quote = "ícone na bandeja do sistema"
+
+[auto-update]
+state = "partial"
+source = "author"
+evidence = "https://github.com/DaviFernandesDaSilva/ClipaAe/blob/daec9cf61639d82c43b7e5f253ec50a511d7c77d/README.md"
+quote = "Verificação de atualizações — o app avisa quando sai uma versão nova aqui no GitHub e abre o download do instalador."
+note = "Checks for new versions and opens the installer download; it does not install the update itself."

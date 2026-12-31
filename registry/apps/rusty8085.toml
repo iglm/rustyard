@@ -1,0 +1,12 @@
+name = "Rusty8085"
+repository = "https://github.com/NilotpalBaruah42/Rusty8085"
+description = "Rust-based 8085 microprocessor simulator with an interactive interface for learning and experimenting with 8085 assembly."
+category = "productivity"
+icon = "https://raw.githubusercontent.com/NilotpalBaruah42/Rusty8085/HEAD/src-tauri/icons/128x128@2x.png"
+gui = true
+keywords = ["8085", "microprocessor", "simulator", "emulator", "assembly", "trainer", "windows"]
+
+[install.windows]
+type = "binary"
+asset_pattern = "Rusty8085-*-windows-x64-portable.exe"
+arches = ["x86_64"]

@@ -1,6 +1,10 @@
 name = "ripgrep"
 repository = "https://github.com/BurntSushi/ripgrep"
-alternatives_to = ["grep", "ag", "ack"]
+alternatives_to = [
+  { name = "grep", relation = "direct", notes = "GNU grep uses -r for recursive search. ripgrep searches recursively by default and uses -r to replace matches in the output." },
+  "ag",
+  "ack",
+]
 category = "terminal"
 binaries = ["rg"]
 

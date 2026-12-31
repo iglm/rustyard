@@ -1,0 +1,16 @@
+name = "CELLAN"
+repository = "https://github.com/ChroniCat/CELLAN"
+category = "productivity"
+gui = true
+icon = "https://raw.githubusercontent.com/ChroniCat/CELLAN/main/assets/icon.png"
+keywords = ["spreadsheet", "xlsx", "xls", "csv", "finance", "lan", "collaboration", "pivot"]
+good_to_know = ["updates-itself"]
+
+alternatives_to = [
+  { name = "excel", relation = "partial", notes = "Fast pure-Rust Windows .xlsx/.xls spreadsheet with zero-config LAN collaboration and local AI. Missing: VBA macro execution, Power Query, and macOS/Linux builds. Keep Excel if you rely on those.", compared_on = "windows", checked = "2026-12-28" },
+]
+
+[install.windows]
+type = "binary"
+asset_pattern = "CELLAN.exe"
+arches = ["x86_64"]

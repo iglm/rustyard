@@ -64,7 +64,7 @@ code, pre, kbd { font-family: var(--mono); font-variant-ligatures: none; font-fe
 .i .fill { fill: currentColor; stroke: none; }
 .gh { width: 16px; height: 16px; flex: none; fill: currentColor; }
 .st { color: var(--orange); }
-.skip { position: absolute; left: 12px; top: -48px; z-index: 20; padding: 8px 14px; border-radius: 10px; background: var(--button); color: var(--on-button); font-weight: 600; }
+.skip { position: absolute; left: 12px; top: -48px; z-index: 31; padding: 8px 14px; border-radius: 10px; background: var(--button); color: var(--on-button); font-weight: 600; }
 .skip:focus { top: 12px; color: var(--on-button); }
 .wrap { max-width: var(--wide); margin-inline: auto; padding-inline: 32px; }
 
@@ -109,9 +109,6 @@ code, pre, kbd { font-family: var(--mono); font-variant-ligatures: none; font-fe
   .top .button, .top .theme-toggle, .top .star-split { border-radius: 999px; }
   .top-in { flex-wrap: nowrap; }
   .top nav a, .actions { white-space: nowrap; }
-  .jump { top: 78px; }
-  html:has(.jump) { scroll-padding-top: 146px; }
-  .letter { scroll-margin-top: 146px; }
 }
 .theme-toggle svg { width: 16px; height: 16px; fill: currentColor; }
 .top .theme-toggle { width: 36px; height: 36px; border: 0; border-radius: 999px; background: none; }
@@ -283,10 +280,11 @@ h2 { font-size: 22px; line-height: 1.2; letter-spacing: -0.02em; margin: 40px 0 
 #get-macos:checked ~ .seg [for="get-linux"]::before, #get-windows:checked ~ .seg [for="get-linux"]::before, #get-linux:checked ~ .seg [for="get-windows"]::before { content: ""; position: absolute; left: -1px; top: 12px; bottom: 12px; border-left: 1px solid color-mix(in srgb, var(--on-button) 22%, transparent); }
 .seg .os { width: 18px; height: 18px; fill: currentColor; }
 #get-macos:checked ~ .seg [for="get-macos"], #get-windows:checked ~ .seg [for="get-windows"], #get-linux:checked ~ .seg [for="get-linux"] {
-  display: none;
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; pointer-events: none;
 }
-#get-macos:focus-visible ~ .seg [for="get-macos"], #get-windows:focus-visible ~ .seg [for="get-windows"], #get-linux:focus-visible ~ .seg [for="get-linux"] {
-  outline: 2px solid var(--orange); outline-offset: -2px; opacity: 1;
+.install input:focus-visible ~ .seg {
+  outline: 2px solid var(--link); outline-offset: 2px;
 }
 .go { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
 .install .go { grid-area: go; }
@@ -695,8 +693,12 @@ a.stat:hover { background: var(--hover); color: var(--body); }
 .jump { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 2px; margin: 0 -8px 16px; padding: 10px 8px; background: var(--page); border-bottom: 1px solid var(--hair); }
 .jump a { min-width: 30px; padding: 4px 8px; border-radius: 6px; color: var(--body); font-size: 14px; font-weight: 600; text-align: center; text-decoration: none; }
 .jump a:hover { color: var(--ink); background: var(--hover); }
-html:has(.jump) { scroll-padding-top: 68px; }
-.letter { scroll-margin-top: 68px; display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 16px; padding: 18px 0; border-bottom: 1px solid var(--hair); }
+html:has(.jump) { scroll-padding-top: 136px; }
+.letter { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 16px; padding: 18px 0; border-bottom: 1px solid var(--hair); }
+@media (min-width: 821px) {
+  .jump { top: 78px; }
+  html:has(.jump) { scroll-padding-top: 168px; }
+}
 .letter h2 { margin: 6px 0 0; font-size: 26px; color: var(--muted); }
 .programs { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 6px; }
 .programs a { display: block; padding: 10px 12px; border: 1px solid transparent; border-radius: 10px; color: inherit; text-decoration: none; }

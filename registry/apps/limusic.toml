@@ -1,0 +1,26 @@
+name = "Limusic"
+repository = "https://github.com/SimoHypers/limusic"
+description = "A native YouTube Music player with synced lyrics, karaoke, local files and shared listening, without Electron."
+category = "productivity"
+icon = "https://raw.githubusercontent.com/SimoHypers/limusic/HEAD/assets/icons/icon.png"
+gui = true
+unofficial = "YouTube Music"
+keywords = ["music", "song", "playlist", "podcast", "equalizer", "gapless", "scrobbler", "lastfm", "listenbrainz", "discord", "mini player"]
+alternatives_to = [
+  { name = "youtube-music", relation = "partial", notes = "Plays your YouTube Music library, playlists, uploads, search, radio, podcasts and music videos, with synced lyrics, an equalizer, scrobbling and local files. Missing: downloading songs for offline listening, and Chromecast. The Mac version is only for Apple silicon and is not signed, so macOS blocks it the first time until you allow it. It is an unofficial client that uses YouTube's private interface, so changes at YouTube can break playback or sign-in, and Google could restrict an account that uses it. Keep YouTube Music if you cannot risk that, or if you need downloads or casting. Compared from both projects' documentation, not by running them.", compared_on = "windows", checked = "2026-12-30" },
+]
+
+[install.windows]
+type = "exe"
+asset_pattern = "limusic_*_x64-setup.exe"
+arches = ["x86_64"]
+
+[install.macos]
+type = "dmg"
+asset_pattern = "limusic_*_aarch64.dmg"
+arches = ["aarch64"]
+
+[install.linux]
+type = "appimage"
+asset_pattern = "limusic_*_amd64.AppImage"
+arches = ["x86_64"]

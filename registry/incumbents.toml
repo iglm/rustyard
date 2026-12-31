@@ -365,6 +365,12 @@ commands = ["i_view64", "i_view32"]
 apps = ["IrfanView", "IrfanView 64"]
 
 [[incumbent]]
+id = "yacreader"
+name = "YACReader"
+commands = ["YACReader", "YACReaderLibrary"]
+apps = ["YACReader", "YACReaderLibrary"]
+
+[[incumbent]]
 id = "flameshot"
 name = "Flameshot"
 aliases = ["screenshot"]
@@ -698,17 +704,31 @@ commands = ["newman"]
 apps = ["Postman", "Insomnia"]
 
 [[incumbent]]
+id = "picasa"
+name = "Picasa"
+maker = "Google"
+aliases = ["Picasa 3", "Google Picasa"]
+apps = ["Picasa", "Picasa 3"]
+
+[[incumbent]]
 id = "i3"
 name = "i3"
 aliases = ["sway"]
 commands = ["i3"]
 
 [[incumbent]]
+id = "powertoys"
+name = "PowerToys"
+maker = "Microsoft"
+aliases = ["Microsoft PowerToys"]
+apps = ["PowerToys", "PowerToys (Preview)"]
+os = ["windows"]
+
+[[incumbent]]
 id = "fancyzones"
 name = "FancyZones"
 maker = "Microsoft"
-aliases = ["PowerToys"]
-apps = ["PowerToys", "PowerToys (Preview)"]
+os = ["windows"]
 
 [[incumbent]]
 id = "lazydocker"
@@ -1058,6 +1078,15 @@ aliases = ["Windows Clipboard", "Win+V", "TextInputHost"]
 os = ["windows"]
 
 [[incumbent]]
+id = "windows-notepad"
+name = "Windows Notepad"
+maker = "Microsoft"
+aliases = ["Windows Notepad", "Microsoft Notepad", "notepad.exe"]
+commands = ["notepad"]
+apps = ["Notepad"]
+os = ["windows"]
+
+[[incumbent]]
 id = "ditto"
 name = "Ditto"
 aliases = ["Ditto Clipboard Manager"]
@@ -1317,6 +1346,12 @@ name = "YouTube Music"
 maker = "Google"
 aliases = ["YT Music", "YTM"]
 apps = ["YouTube Music"]
+
+[[incumbent]]
+id = "yandex-music"
+name = "Yandex Music"
+aliases = ["Яндекс Музыка", "Yandex Music app"]
+apps = ["Яндекс Музыка", "Yandex Music"]
 
 [[incumbent]]
 id = "discord"
@@ -1833,6 +1868,13 @@ apps = ["MacWhisper"]
 os = ["macos"]
 
 [[incumbent]]
+id = "imazing"
+name = "iMazing"
+maker = "DigiDNA"
+apps = ["iMazing"]
+os = ["windows", "macos"]
+
+[[incumbent]]
 id = "quicken"
 name = "Quicken"
 aliases = ["Quicken Classic"]
@@ -2285,6 +2327,14 @@ name = "Antigen"
 commands = []
 
 [[incumbent]]
+id = "adguard"
+name = "AdGuard"
+maker = "AdGuard"
+aliases = ["AdGuard for Windows", "AdGuard for Mac"]
+commands = []
+apps = ["AdGuard"]
+
+[[incumbent]]
 id = "manim"
 name = "Manim"
 aliases = ["Manim Community", "manimce", "manimgl"]
@@ -2421,6 +2471,14 @@ apps = ["TrafficMonitor"]
 os = ["windows"]
 
 [[incumbent]]
+id = "soundpad"
+name = "Soundpad"
+maker = "Leppsoft"
+aliases = ["soundboard"]
+apps = ["Soundpad"]
+os = ["windows"]
+
+[[incumbent]]
 id = "signalrgb"
 name = "SignalRGB"
 maker = "WhirlwindFX"
@@ -2447,4 +2505,181 @@ id = "netlimiter"
 name = "NetLimiter"
 maker = "Locktime Software"
 apps = ["NetLimiter"]
+os = ["windows"]
+
+[[incumbent]]
+id = "roblox-studio"
+name = "Roblox Studio"
+maker = "Roblox"
+apps = ["Roblox Studio"]
+os = ["windows", "macos"]
+
+[[incumbent]]
+id = "eplan-electric-p8"
+name = "EPLAN Electric P8"
+aliases = ["EPLAN", "EPLAN P8", "EPLAN Electric"]
+apps = ["EPLAN Electric P8"]
+os = ["windows"]
+
+[[incumbent]]
+id = "eplan-pro-panel"
+name = "EPLAN Pro Panel"
+aliases = ["Pro Panel"]
+apps = ["EPLAN Pro Panel"]
+os = ["windows"]
+
+[[incumbent]]
+id = "autocad-electrical"
+name = "AutoCAD Electrical"
+maker = "Autodesk"
+aliases = ["ACADE"]
+apps = ["AutoCAD Electrical", "AutoCAD Electrical 2024", "AutoCAD Electrical 2025", "AutoCAD Electrical 2026", "AutoCAD Electrical 2027"]
+os = ["windows"]
+
+[[incumbent]]
+id = "see-electrical"
+name = "SEE Electrical"
+maker = "IGE+XAO"
+aliases = ["SEE Electrical Expert"]
+apps = ["SEE Electrical"]
+os = ["windows"]
+
+[[incumbent]]
+id = "wscad"
+name = "WSCAD"
+aliases = ["WSCAD ELECTRIX", "WSCAD SUITE"]
+apps = ["WSCAD ELECTRIX", "WSCAD SUITE"]
+os = ["windows"]
+
+[[incumbent]]
+id = "e3-series"
+name = "E3.series"
+maker = "Zuken"
+aliases = ["Zuken E3", "E3.schematic"]
+apps = ["E3.series"]
+os = ["windows"]
+
+[[incumbent]]
+id = "solidworks-electrical"
+name = "SOLIDWORKS Electrical"
+maker = "Dassault Systèmes"
+aliases = ["SolidWorks Electrical Schematic"]
+apps = ["SOLIDWORKS Electrical"]
+os = ["windows"]
+
+[[incumbent]]
+id = "pcschematic"
+name = "PC|SCHEMATIC Automation"
+aliases = ["PCSCHEMATIC", "PC SCHEMATIC"]
+apps = ["PCSCHEMATIC Automation"]
+os = ["windows"]
+
+[[incumbent]]
+id = "proficad"
+name = "ProfiCAD"
+apps = ["ProfiCAD"]
+os = ["windows"]
+
+[[incumbent]]
+id = "qelectrotech"
+name = "QElectroTech"
+aliases = ["QET"]
+commands = ["qelectrotech"]
+apps = ["QElectroTech"]
+
+[[incumbent]]
+id = "kanzonascad"
+name = "KanzonasCAD"
+apps = ["KanzonasCAD"]
+
+[[incumbent]]
+id = "steelseries-gg"
+name = "SteelSeries GG"
+aliases = ["Sonar", "SteelSeries Sonar", "SteelSeries Moments"]
+apps = ["SteelSeries GG"]
+os = ["windows"]
+
+[[incumbent]]
+id = "duplicati"
+name = "Duplicati"
+commands = ["duplicati", "duplicati-cli"]
+apps = ["Duplicati"]
+
+[[incumbent]]
+id = "winstep-nexus"
+name = "Winstep Nexus"
+maker = "Winstep"
+aliases = ["Nexus Dock", "Nexus"]
+apps = ["Nexus", "Winstep Nexus"]
+os = ["windows"]
+
+[[incumbent]]
+id = "sumatrapdf"
+name = "SumatraPDF"
+aliases = ["Sumatra PDF", "Sumatra"]
+apps = ["SumatraPDF"]
+os = ["windows"]
+
+[[incumbent]]
+id = "pdfgear"
+name = "PDFgear"
+aliases = ["PDF Gear"]
+apps = ["PDFgear"]
+
+[[incumbent]]
+id = "calibre"
+name = "Calibre"
+aliases = ["calibre e-book management", "Calibre E-book viewer"]
+commands = ["calibre", "ebook-viewer"]
+apps = ["Calibre", "calibre"]
+
+[[incumbent]]
+id = "rocket-league-tracker"
+name = "Rocket League Tracker"
+maker = "Tracker Network"
+aliases = ["RL Tracker"]
+apps = ["Rocket League Tracker"]
+
+[[incumbent]]
+id = "omnistats"
+name = "OmniStats"
+apps = ["OmniStats"]
+
+[[incumbent]]
+id = "bakkesmod"
+name = "BakkesMod"
+apps = ["BakkesMod"]
+
+[[incumbent]]
+id = "notepad-plus-plus"
+name = "Notepad++"
+aliases = ["notepad++", "npp"]
+commands = ["notepad++"]
+apps = ["Notepad++"]
+os = ["windows"]
+
+[[incumbent]]
+id = "plantuml"
+name = "PlantUML"
+commands = ["plantuml"]
+
+[[incumbent]]
+id = "mermaid"
+name = "Mermaid"
+aliases = ["mermaid-cli", "mermaid.js"]
+commands = ["mmdc"]
+
+[[incumbent]]
+id = "d2"
+name = "D2"
+maker = "Terrastruct"
+aliases = ["d2lang"]
+commands = ["d2"]
+
+[[incumbent]]
+id = "pc-manager"
+name = "PC Manager"
+maker = "Microsoft"
+aliases = ["Microsoft PC Manager"]
+apps = ["PC Manager", "Microsoft PC Manager"]
 os = ["windows"]

@@ -1,0 +1,12 @@
+name = "ClipCinder"
+repository = "https://github.com/YippUndYapp/ClipCinder"
+alternatives_to = [
+  { name = "medal", relation = "partial", notes = "Records, clips, edits and shares on your PC. Missing: accounts, cloud storage, profiles, friends, feed and comments. Keep Medal if you want those.", compared_on = "windows", checked = "2026-12-30" },
+]
+category = "games"
+gui = true
+
+[install.windows]
+type = "exe"
+asset_pattern = "ClipCinder-Setup.exe"
+arches = ["x86_64"]

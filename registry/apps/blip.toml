@@ -1,0 +1,7 @@
+name = "blip"
+repository = "https://github.com/picogeeks/blip"
+category = "terminal"
+keywords = ["speedtest", "bufferbloat", "latency", "bandwidth"]
+
+[packages]
+homebrew = "picogeeks/tap/blip-speedtest"

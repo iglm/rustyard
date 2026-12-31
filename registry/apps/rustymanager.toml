@@ -1,0 +1,14 @@
+name = "RustyManager"
+repository = "https://github.com/iagoesteevezz/rustyManager"
+category = "system"
+alternatives_to = [
+  { name = "pc-manager", relation = "partial", notes = "Covers cleanup, memory boost, processes, startup apps, uninstalling, protection, network and capture. Missing: the preview of AI agents and the panel in Windows Widgets. Keep PC Manager if you use those.", compared_on = "windows", checked = "2026-12-30" },
+]
+icon = "https://raw.githubusercontent.com/iagoesteevezz/rustyManager/HEAD/docs/site/logo.png"
+gui = true
+keywords = ["disk cleanup", "junk files", "temp files", "duplicate files", "large files", "memory boost", "task manager", "startup apps", "uninstaller", "speed test", "pop-ups", "health check"]
+
+[install.windows]
+type = "binary"
+asset_pattern = "RustyManager-*-x64.exe"
+arches = ["x86_64"]
